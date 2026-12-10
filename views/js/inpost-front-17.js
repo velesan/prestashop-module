@@ -23,121 +23,131 @@
  * International Registered Trademark & Property of PrestaShop SA
  */
 
-// GlobKurier namespace helpers
-(function() {
+/*
+ * Checkout pickup point widget (PrestaShop 1.7.7+, 8, 9; Classic, Hummingbird, One Page Checkout).
+ *
+ * One widget per PS carrier bound to a GlobKurier carrier + service code. On entering the
+ * delivery step it lists the 5 points nearest to the delivery address (searched server-side:
+ * 1 km, 2 km, then 10 km only when still empty), so most customers pick a point without
+ * searching. A text search and the map ("Show more on the map", Leaflet loaded on demand)
+ * cover the rest. All GK calls go through the module's restinterface controller, which adds
+ * the shop's token; nothing here talks to the GK API directly.
+ */
+(() => {
     'use strict';
 
-    if (typeof window.GlobKurier === 'undefined') {
-        window.GlobKurier = {};
-    }
-
-    // Get nested config value (e.g. 'address.city')
-    window.GlobKurier.get = function(path, defaultValue) {
-        if (!window.GlobKurier.config) {
-            return defaultValue !== undefined ? defaultValue : null;
-        }
-        const keys = path.split('.');
-        let value = window.GlobKurier.config;
-        for (let i = 0; i < keys.length; i++) {
-            if (value === null || value === undefined || typeof value !== 'object') {
-                return defaultValue !== undefined ? defaultValue : null;
-            }
-            value = value[keys[i]];
-        }
-        return value !== undefined ? value : (defaultValue !== undefined ? defaultValue : null);
+    const LIST_SIZE = 5;
+    const SEARCH_MIN_LENGTH = 3;
+    const SEARCH_DEBOUNCE_MS = 300;
+    const LEAFLET = {
+        css: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
+        js: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
+        clusterCss: 'https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css',
+        clusterDefaultCss: 'https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css',
+        clusterJs: 'https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js',
     };
-})();
 
-$(function () {
-    const baseApiUrl = window.gkApiBaseUrl;
-
-    // Shared state — represents the currently active pickup widget
-    let cachedPoints = [];
-    let allCachedPoints = [];
-    let leafletMap = null;
-    let leafletMarkers = [];
-    let isMapInitializing = false;
-    let mapInitRetries = 0;
-    const maxMapInitRetries = 10;
-    let markerClusterGroup = null;
-    let selectedMarker = null;
+    // Carrier radios of the checkout; the widget's own point radios are excluded everywhere
+    const CARRIER_RADIOS = [
+        '.delivery-option input[type=radio]',
+        '.delivery-options__item input[type=radio]',
+        '.js-delivery-option input[type=radio]',
+    ].map((selector) => `${selector}:not(.gk-pickup-radio)`).join(',');
 
     // PrestaShop 9.2 One Page Checkout (ps_onepagecheckout): the carrier list is re-rendered
     // over AJAX and the order is placed with #opc-pay-button instead of the #js-delivery form
-    const isOpc = !!document.getElementById('opc-form');
+    const isOpc = () => !!document.getElementById('opc-form');
 
-    // Maps JS service codes to GK API carrierName for the /points endpoint
-    const GK_CARRIER_NAME = {
-        'PACZKOMAT':      'inPost-Paczkomaty',
-        'ORLEN PACZKA':   'ORLEN Paczka',
-        'POCZTA POLSKA':  'Poczta Polska',
-        'DHL ParcelShop': 'DHL',
-        'DHL PARCEL':     'DHL',
-        'DPD PICKUP':     'DPD'
-    };
-
-    // Maps carrier type (from data-gk-carrier-type) to the REST save action
-    const CARRIER_TYPE_TO_ACTION = {
-        'inpost':       'saveInPostPoint',
-        'ruch':         'savePaczkaRuchPoint',
-        'pocztex48owp': 'savePocztex48owpPoint',
-        'dhlparcel':    'saveDhlParcelPoint',
-        'dpdpickup':    'saveDpdPickupPoint'
-    };
-
-    // --- Helpers ---
-
-    // Returns the pickup widget for the currently selected carrier radio.
-    // Avoids :visible — PS may wrap extra content in a collapsed div (height:0).
-    function getActiveWidget() {
-        const $checked = $(
-            '.delivery-option input[type=radio]:checked,' +
-            '.delivery-options__item input[type=radio]:checked,' +
-            '.js-delivery-option input[type=radio]:checked'
-        ).first();
-        if (!$checked.length) return $();
-        // PS carrier radio value format: "{carrierId},"
-        const carrierId = parseInt($checked.val(), 10);
-        if (!carrierId) return $();
-        return $('.gk-pickup-widget[data-gk-carrier-id="' + carrierId + '"]').first();
-    }
-
-    // Resets all shared map/points state — call when switching carriers
-    function resetPickupState() {
-        cachedPoints = [];
-        allCachedPoints = [];
-        if (leafletMap) {
-            try { leafletMap.remove(); } catch (e) {}
-            leafletMap = null;
+    const config = (path, fallback = null) => {
+        let value = window.GlobKurier && window.GlobKurier.config;
+        for (const key of path.split('.')) {
+            if (value === null || value === undefined || typeof value !== 'object') {
+                return fallback;
+            }
+            value = value[key];
         }
-        markerClusterGroup = null;
-        selectedMarker = null;
-        leafletMarkers = [];
-        isMapInitializing = false;
-        mapInitRetries = 0;
-    }
+        return value === undefined || value === null ? fallback : value;
+    };
 
-    // Moves each pickup widget from the displayAfterCarrier area into the matching carrier row
-    // so it appears above the submit button. PS 9 Hummingbird uses .delivery-option__extra;
-    // PS 1.7 Classic uses .carrier-extra-content or falls back to inserting after the row.
-    function moveWidgetsToCarrierRows() {
-        // OPC replaces the whole carrier list HTML on every refresh (before emitting any event)
-        // and renders displayAfterCarrier only once, so a widget moved into a carrier row would
-        // be destroyed - keep them in #hook-display-after-carrier, right under the list
-        if (isOpc) {
+    const t = (key) => config(`i18n.${key}`, key);
+
+    const escapeHtml = (value) => String(value === null || value === undefined ? '' : value)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+    const formatDistance = (meters) => {
+        if (meters === null || meters === undefined) {
+            return '';
+        }
+        return meters < 1000 ? `${Math.round(meters)} m` : `${(meters / 1000).toFixed(1).replace('.', ',')} km`;
+    };
+
+    const pointAddress = (point) => [point.address, [point.postCode, point.city].filter(Boolean).join(' ')]
+        .filter(Boolean).join(', ');
+
+    // --- Widget state (kept on the element, one widget per carrier) ---
+
+    const state = ($widget) => {
+        let widgetState = $widget.data('gkState');
+        if (!widgetState) {
+            widgetState = { points: [], mapPoints: new Map(), selected: null, requestId: 0 };
+            $widget.data('gkState', widgetState);
+        }
+        return widgetState;
+    };
+
+    // --- Backend calls (module restinterface controller) ---
+
+    const callBackend = ($widget, action, data = {}) => {
+        const el = $widget[0];
+        const endpoint = String(config('api.endpoint') || el.getAttribute('data-gk-rest-endpoint') || '').replace(/&amp;/g, '&');
+        return $.ajax({
+            url: endpoint,
+            method: 'POST',
+            dataType: 'json',
+            data: Object.assign({
+                ajax: 1,
+                action,
+                id_cart: config('cart.id') || el.getAttribute('data-gk-cart-id'),
+                token: config('cart.token') || el.getAttribute('data-gk-token'),
+            }, data),
+        });
+    };
+
+    const fetchPoints = ($widget, criteria) => callBackend($widget, 'points', Object.assign({
+        id_carrier: $widget.attr('data-gk-carrier-id'),
+        country_iso: widgetCountry($widget),
+    }, criteria)).then((response) => (response && response.success ? response.points || [] : $.Deferred().reject().promise()));
+
+    // --- Active widget / layout ---
+
+    // Widget of the currently selected carrier radio. Avoids :visible - PS may wrap extra
+    // content in a collapsed container (height: 0).
+    const getActiveWidget = () => {
+        const $checked = $(CARRIER_RADIOS).filter(':checked').first();
+        const carrierId = $checked.length ? parseInt($checked.val(), 10) : 0;
+        return carrierId ? $(`.gk-pickup-widget[data-gk-carrier-id="${carrierId}"]`).first() : $();
+    };
+
+    // Moves each widget from the displayAfterCarrier area into its carrier row, above the
+    // submit button. PS 9 Hummingbird: .delivery-option__extra; PS 1.7/8 Classic:
+    // .carrier-extra-content, or right after the carrier row.
+    const moveWidgetsToCarrierRows = () => {
+        // OPC replaces the whole carrier list on every refresh and renders displayAfterCarrier
+        // once, so a widget moved into a row would be destroyed: keep it under the list
+        if (isOpc()) {
             return;
         }
-        $('.gk-pickup-widget').each(function() {
+        $('.gk-pickup-widget').each(function () {
             const $widget = $(this);
             const carrierId = parseInt($widget.attr('data-gk-carrier-id'), 10);
-            if (!carrierId) return;
-
-            const $radio = $('input[type="radio"]').filter(function() {
+            const $radio = $(CARRIER_RADIOS).filter(function () {
                 return parseInt($(this).val(), 10) === carrierId;
             });
-            if (!$radio.length) return;
+            if (!carrierId || !$radio.length) {
+                return;
+            }
 
-            // PS 9 Hummingbird: .delivery-option__extra / .js-carrier-extra inside item wrapper
             const $ps9Extra = $radio
                 .closest('.delivery-options__item, .delivery-option__item')
                 .find('.delivery-option__extra, .js-carrier-extra')
@@ -147,385 +157,77 @@ $(function () {
                 return;
             }
 
-            // PS 1.7 Classic: .carrier-extra-content next sibling of the carrier row
-            const $row17 = $radio.closest('.js-delivery-option, .delivery-option');
-            if (!$row17.length) return;
-
-            const $ps17Extra = $row17.nextAll('.carrier-extra-content, .js-carrier-extra-content').first();
-            if ($ps17Extra.length) {
-                $widget.appendTo($ps17Extra);
+            const $row = $radio.closest('.js-delivery-option, .delivery-option');
+            if (!$row.length) {
+                return;
+            }
+            const $extra = $row.nextAll('.carrier-extra-content, .js-carrier-extra-content').first();
+            if ($extra.length) {
+                $widget.appendTo($extra);
             } else {
-                // No designated container — insert after the carrier row (above next carrier / submit)
-                $widget.insertAfter($row17);
+                $widget.insertAfter($row);
             }
         });
-    }
+    };
 
-    // Shows the active pickup widget and hides others
-    function syncWidgetVisibility() {
+    const syncWidgetVisibility = () => {
         const $active = getActiveWidget();
         $('.gk-pickup-widget').not($active).hide();
         if ($active.length) {
             $active.show();
-            // PS Classic theme.js also reacts to updatedDeliveryForm: it hides every
-            // .carrier-extra-content wrapper and slideDown()s only the one next to the
-            // selected carrier row (~400ms animation). Our widget can get moved/shown
-            // right as that races, so re-assert the wrapper is visible once now and
-            // once after the slide finishes, regardless of how PS's animation settles.
+            // Classic theme.js also reacts to updatedDeliveryForm: it hides every
+            // .carrier-extra-content and slides down the selected one (~400 ms). Re-assert
+            // the wrapper is visible now and once the animation has finished.
             const $wrapper = $active.closest('.carrier-extra-content, .js-carrier-extra-content');
             $wrapper.show();
-            setTimeout(function() { $wrapper.show(); }, 450);
+            setTimeout(() => $wrapper.show(), 450);
         }
         updatePickupValidity();
-    }
+    };
 
-    // OPC places the order only when its form is natively valid (form.checkValidity()), hidden
-    // fields included - so only the active widget's select may be invalid, the others never
-    function updatePickupValidity() {
-        if (!isOpc) {
+    // --- Validation ---
+
+    // OPC places the order only when its form is natively valid (hidden fields included),
+    // so only the active widget's value holder may be invalid
+    const updatePickupValidity = () => {
+        if (!isOpc()) {
             return;
         }
         const active = getActiveWidget()[0];
-        $('.gk-pickup-widget').each(function() {
+        $('.gk-pickup-widget').each(function () {
             const select = $(this).find('select[name="pickup_point"]')[0];
             if (!select || typeof select.setCustomValidity !== 'function') {
                 return;
             }
-            const value = select.value;
-            const missing = this === active && (!value || value === '0');
-            const message = $(this).find('.gk-pickup-error-banner').text().trim() || 'Select a pickup point';
+            const missing = this === active && (!select.value || select.value === '0');
+            const message = $(this).find('.gk-pickup-error-banner').text().trim();
             select.setCustomValidity(missing ? message : '');
         });
-    }
+    };
 
-    // Highlights the widget of a carrier chosen without a pickup point
-    function showPickupError($widget) {
-        const $select = $widget.find('select[name="pickup_point"]');
-        const $search = $widget.find('input[name="pickup_town"]');
-
+    const showPickupError = ($widget) => {
         $widget.find('.gk-pickup-error-banner').addClass('is-visible');
-
-        if ($select.closest('.pickup-result').is(':visible')) {
-            $select.addClass('gk-field-error');
-            setTimeout(function() { $select.removeClass('gk-field-error'); }, 600);
-        } else {
-            $widget.addClass('gk-field-error');
-            $search.addClass('gk-field-error');
-            setTimeout(function() {
-                $widget.removeClass('gk-field-error');
-                $search.removeClass('gk-field-error');
-            }, 600);
-        }
-
+        $widget.addClass('gk-field-error');
+        setTimeout(() => $widget.removeClass('gk-field-error'), 600);
         $widget[0].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
+    };
 
-    // Fills address from config, restores saved pickup or triggers auto-search
-    function triggerAutoSearch() {
-        moveWidgetsToCarrierRows();
-        syncWidgetVisibility();
+    const hasPickup = ($widget) => {
+        const value = $widget.find('select[name="pickup_point"]').val();
+        return !!value && value !== '0';
+    };
+
+    const onDeliverySubmit = (e) => {
         const $widget = getActiveWidget();
-        if (!$widget.length) {
-            return;
-        }
-
-        const city     = window.GlobKurier.get('address.city')     || $widget.attr('data-gk-delivery-city')     || '';
-        const postcode = window.GlobKurier.get('address.postcode')  || $widget.attr('data-gk-delivery-postcode') || '';
-        const autoQuery = postcode ? city + ', ' + postcode : city;
-
-        // updatedDeliveryForm can re-fire for reasons unrelated to this widget (any
-        // checkout/cart refresh), re-running this function. It used to blindly
-        // overwrite the search field with the delivery address every time, discarding
-        // a query the customer had already typed/searched with. Only apply the
-        // address-derived query while the customer hasn't edited the field themselves.
-        if (city && $widget.attr('data-gk-user-edited') !== '1') {
-            $widget.find('input[name="pickup_town"]').val(autoQuery);
-            $widget.attr('data-gk-last-auto-query', autoQuery);
-        }
-
-        fetchAndRestoreSavedPickup($widget, function() {
-            if ($widget.attr('data-gk-user-edited') === '1') {
-                // Customer already has their own query/results in place — leave it.
-                return;
-            }
-            // No saved pickup — auto-search using delivery address
-            setTimeout(function() {
-                $widget.find('button.search-button').trigger('click');
-            }, 100);
-        });
-    }
-
-    // --- Pickup point persistence ---
-
-    function deletePickupPoint() {
-        const $widget = $('.gk-pickup-widget').first();
-        const el = $widget[0];
-        const cartId  = window.GlobKurier.get('cart.id')    || (el && el.getAttribute('data-gk-cart-id'));
-        const token   = window.GlobKurier.get('cart.token') || (el && el.getAttribute('data-gk-token'));
-        const endpoint = (window.GlobKurier.get('api.endpoint') || (el && el.getAttribute('data-gk-rest-endpoint')) || '').replace(/&amp;/g, '&');
-
-        if (!cartId || !token || !endpoint) {
-            return;
-        }
-
-        $.getJSON(endpoint, {
-            id_cart: cartId,
-            ajax: 1,
-            action: 'deletePickupPoint',
-            token: token
-        });
-    }
-
-    function fetchAndRestoreSavedPickup($widget, onNoPickup) {
-        const el = $widget[0];
-        if (!el) {
-            if (onNoPickup) onNoPickup();
-            return;
-        }
-
-        const cartId   = window.GlobKurier.get('cart.id')    || el.getAttribute('data-gk-cart-id');
-        const token    = window.GlobKurier.get('cart.token') || el.getAttribute('data-gk-token');
-        const endpoint = (window.GlobKurier.get('api.endpoint') || el.getAttribute('data-gk-rest-endpoint') || '').replace(/&amp;/g, '&');
-
-        if (!cartId || !token || !endpoint) {
-            if (onNoPickup) onNoPickup();
-            return;
-        }
-
-        $.ajax({
-            url: endpoint,
-            method: 'POST',
-            data: { id_cart: cartId, ajax: 1, action: 'getPickupPoint', token: token },
-            dataType: 'json'
-        }).done(function(r) {
-            if (!r.success || !r.pickup) { if (onNoPickup) onNoPickup(); return; }
-
-            const savedType = r.pickup.type;
-            const savedCode = r.pickup.code;
-            if (!savedType || !savedCode) { if (onNoPickup) onNoPickup(); return; }
-
-            // Check if the saved pickup type matches this widget's carrier type
-            const widgetType = el.getAttribute('data-gk-carrier-type');
-            if (savedType !== widgetType) { if (onNoPickup) onNoPickup(); return; }
-
-            const $select = $widget.find('select[name="pickup_point"]');
-            $select.empty();
-            $select.append('<option value="' + savedCode + '">' + savedCode + '</option>');
-            $select.val(savedCode);
-            $select.hide();
-
-            const $result = $widget.find('.pickup-result');
-            $result.find('> span').hide();
-            $result.show();
-            $widget.find('.pickup-point-selected').html('<p>Wybrany punkt: <b>' + savedCode + '</b></p>');
-            $widget.find('.gk-pickup-error-banner').removeClass('is-visible');
-            updatePickupValidity();
-        }).fail(function() {
-            if (onNoPickup) onNoPickup();
-        });
-    }
-
-    // --- Event handlers ---
-
-    // On carrier switch: reset state, delete saved pickup
-    // PS (hookDisplayCarrierExtraContent) handles show/hide of each widget
-    $(document).on('click', '.delivery-option input[type=radio], .delivery-options__item input[type=radio], .js-delivery-option input[type=radio]', function() {
-        resetPickupState();
-
-        // Reset all pickup widgets (clear results, map)
-        $('.gk-pickup-widget').each(function() {
-            $(this).find('select[name="pickup_point"]').empty().append('<option value="0">Proszę wybrać</option>');
-            $(this).find('.pickup-result').hide();
-            $(this).find('.gk-map-container').hide();
-            $(this).find('.pickup-point-selected').empty();
-            $(this).find('.gk-pickup-error-banner').removeClass('is-visible');
-        });
-
-        deletePickupPoint();
-        updatePickupValidity();
-        return true;
-    });
-
-    // Map popup: select a point by clicking its link on the map
-    $(document).on('click', '.gk-pickup-widget .gk-map-container .marker-info .marker-info-link', function(e) {
-        e.preventDefault();
-        const terminalId = $(this).attr('data-terminalId');
-        const $select = $(this).closest('.gk-pickup-widget').find('select[name="pickup_point"]');
-        $select.find('option').each(function() {
-            if (this.value === terminalId) {
-                $select.val(terminalId).trigger('change');
-                return false;
-            }
-        });
-        if (leafletMap) {
-            leafletMap.closePopup();
-        }
-    });
-
-    // Enter key in search field
-    $(document).on('keypress', 'input[name="pickup_town"]', function(e) {
-        if (e.which === 13) {
-            e.preventDefault();
-            $(this).closest('.gk-pickup-widget').find('button.search-button').trigger('click');
-        }
-    });
-
-    // Clear error on input, and remember the customer typed their own query so a
-    // later re-trigger of triggerAutoSearch() doesn't overwrite it (see there)
-    $(document).on('input', 'input[name="pickup_town"]', function() {
-        const $widget = $(this).closest('.gk-pickup-widget');
-        $widget.find('.gk-pickup-error-banner').removeClass('is-visible');
-        if ($(this).val() !== $widget.attr('data-gk-last-auto-query')) {
-            $widget.attr('data-gk-user-edited', '1');
-        }
-    });
-
-    // Search button: fetch pickup points from GK API
-    $(document).on('click', 'button.search-button', function(e) {
-        e.preventDefault();
-        const $widget = $(this).closest('.gk-pickup-widget');
-        const $input  = $widget.find('input[name="pickup_town"]');
-        const value   = $input.val().trim();
-
-        if (!value) {
-            // Show all cached points without re-fetching
-            cachedPoints = allCachedPoints;
-            fillDropdownWithTerminals($widget);
-            $widget.find('.pickup-result').show();
-            $widget.find('.pickup-loader .lds-ripple').hide();
-            setTimeout(function() { drawMap($widget); }, 100);
-            return;
-        }
-
-        const serviceCode = $input.data('service-code') || $widget.attr('data-gk-service-code');
-        const carrierName = GK_CARRIER_NAME[serviceCode];
-        if (!carrierName) {
-            console.error('GlobKurier: unknown service code:', serviceCode);
-            return;
-        }
-
-        const countryIso = (
-            window.GlobKurier.get('address.countryIso') ||
-            $widget.attr('data-gk-delivery-country-iso') ||
-            'PL'
-        ).toUpperCase();
-
-        $widget.find('.no_results').hide();
-        $widget.find('.pickup-result').hide();
-        $widget.find('.pickup-loader .lds-ripple').show();
-
-        const isCod = $widget.attr('data-gk-is-cod') === 'true';
-
-        resolveGkCountryId(countryIso, function(err, countryId) {
-            const apiParams = {
-                carrierName: carrierName,
-                filter: value,
-                isCashOnDeliveryAddonSelected: isCod
-            };
-            if (countryId) {
-                apiParams.countryId = countryId;
-            }
-
-            $.getJSON(baseApiUrl + 'points', apiParams).done(function(r) {
-                $widget.find('.pickup-loader .lds-ripple').hide();
-                $widget.find('.pickup-result').show();
-                updateTerminalPoints($widget, r, value);
-            }).fail(function(xhr, status, error) {
-                console.error('GlobKurier: error fetching points:', error);
-                $widget.find('.pickup-loader .lds-ripple').hide();
-                $widget.find('.pickup-result').show();
-                $widget.find('.no_results').show();
-                $widget.find('select[name="pickup_point"]').html('<option value="0">Błąd pobierania punktów</option>');
-            });
-        });
-    });
-
-    // Pickup point selected: save to cart
-    $(document).on('change', 'select[name="pickup_point"]', function() {
-        const $widget = $(this).closest('.gk-pickup-widget');
-        const selected = $(this).val();
-        updatePickupValidity();
-
-        if (!selected || selected === '0') {
-            // Remove marker highlight on deselect
-            if (selectedMarker) {
-                selectedMarker.setIcon(L.icon({
-                    iconUrl: 'https://unpkg.com/leaflet@1.7.1/dist/images/marker-icon.png',
-                    shadowUrl: 'https://unpkg.com/leaflet@1.7.1/dist/images/marker-shadow.png',
-                    iconSize: [25, 41],
-                    iconAnchor: [12, 41],
-                    popupAnchor: [1, -34],
-                    shadowSize: [41, 41]
-                }));
-                selectedMarker = null;
-            }
-            $widget.find('.gk-pickup-error-banner').removeClass('is-visible');
-            $widget.find('select[name="pickup_point"]').removeClass('gk-field-error');
-            return true;
-        }
-
-        $widget.find('.gk-pickup-error-banner').removeClass('is-visible');
-        $widget.find('select[name="pickup_point"]').removeClass('gk-field-error');
-
-        const el       = $widget[0];
-        const cartId   = window.GlobKurier.get('cart.id')    || el.getAttribute('data-gk-cart-id');
-        const token    = window.GlobKurier.get('cart.token') || el.getAttribute('data-gk-token');
-        const endpoint = (window.GlobKurier.get('api.endpoint') || el.getAttribute('data-gk-rest-endpoint') || '').replace(/&amp;/g, '&');
-
-        if (!cartId || !token || !endpoint) {
-            console.error('GlobKurier: missing cart/token/endpoint');
-            return;
-        }
-
-        const action = CARRIER_TYPE_TO_ACTION[el.getAttribute('data-gk-carrier-type')];
-        if (!action) {
-            console.error('GlobKurier: unknown carrier type:', el.getAttribute('data-gk-carrier-type'));
-            return;
-        }
-
-        const pointName = $widget.find('select[name="pickup_point"] option:selected').text();
-        $widget.find('.pickup-point-selected').empty();
-        $widget.find('.pickup-loader .lds-ripple').show();
-
-        $.getJSON(endpoint, {
-            id_cart: cartId,
-            ajax: 1,
-            action: action,
-            token: token,
-            point: selected
-        }).done(function(r) {
-            $widget.find('.pickup-loader .lds-ripple').hide();
-            if (!r.success) {
-                alert(r.message);
-                return false;
-            }
-            $widget.find('.pickup-point-selected').append('<p>Wybrany punkt: <b>' + selected + '</b><br />' + pointName + '</p>');
-            highlightSelectedPointOnMap(selected);
-            enableCheckoutStep();
-        });
-
-        return true;
-    });
-
-    // --- Validation ---
-
-    function gkValidateDeliverySubmit(e) {
-        const $widget = getActiveWidget();
-        if (!$widget.length) {
-            return; // no pickup carrier selected — nothing to validate
-        }
-
-        const selected = $widget.find('select[name="pickup_point"]').val();
-        if (!selected || selected === '0') {
+        if ($widget.length && !hasPickup($widget)) {
             e.stopImmediatePropagation();
             e.preventDefault();
             showPickupError($widget);
         }
-    }
+    };
 
-    // OPC: runs in the capture phase, before OPC's own click/submit handlers check the form's
-    // validity - refreshes it and shows our error (OPC only focuses fields that are visible)
-    function gkCheckOpcSubmit(e) {
+    // OPC: capture phase, before OPC's own handlers check the form validity
+    const onOpcSubmit = (e) => {
         const target = e.target;
         const isPlaceOrder = e.type === 'submit'
             ? target && target.id === 'opc-form'
@@ -535,97 +237,401 @@ $(function () {
         }
         updatePickupValidity();
         const $widget = getActiveWidget();
-        const select = $widget.find('select[name="pickup_point"]')[0];
-        if (select && !select.checkValidity()) {
+        if ($widget.length && !hasPickup($widget)) {
             showPickupError($widget);
         }
-    }
+    };
 
-    if (isOpc) {
-        document.addEventListener('click', gkCheckOpcSubmit, true);
-        document.addEventListener('submit', gkCheckOpcSubmit, true);
-    }
-
-    function bindDeliveryValidation() {
+    const bindDeliveryValidation = () => {
         const form = document.getElementById('js-delivery');
-        if (!form || form._gkValidationBound) return;
-        // Capture phase fires before PS's bubble-phase submit handler
-        form.addEventListener('submit', gkValidateDeliverySubmit, true);
-        form._gkValidationBound = true;
-    }
-
-    // --- PS events ---
-
-    if (window.prestashop && window.prestashop.on) {
-        window.prestashop.on('updatedDeliveryForm', function() {
-            const form = document.getElementById('js-delivery');
-            if (form) form._gkValidationBound = false;
-            bindDeliveryValidation();
-            resetPickupState();
-            // Small delay lets PS finish injecting the carrier extra content
-            setTimeout(triggerAutoSearch, 50);
-        });
-
-        // OPC: the carrier list was re-rendered (address change) or a carrier was picked. Both
-        // fire together after a refresh - the timer merges them into a single search.
-        let opcRefreshTimer = null;
-        const scheduleOpcRefresh = function() {
-            clearTimeout(opcRefreshTimer);
-            opcRefreshTimer = setTimeout(function() {
-                refreshOpcDeliveryAddress(function() {
-                    resetPickupState();
-                    triggerAutoSearch();
-                });
-            }, 50);
-        };
-        window.prestashop.on('opcCarriersUpdated', scheduleOpcRefresh);
-        window.prestashop.on('opcCarrierSelected', scheduleOpcRefresh);
-    }
-
-    // OPC changes the delivery address without a page reload, so the address the widgets were
-    // rendered with goes stale: take the inline address fields when filled in (guest, new
-    // address), otherwise the cart's delivery address
-    function refreshOpcDeliveryAddress(done) {
-        const el = $('.gk-pickup-widget').first()[0];
-        const cartId   = window.GlobKurier.get('cart.id')    || (el && el.getAttribute('data-gk-cart-id'));
-        const token    = window.GlobKurier.get('cart.token') || (el && el.getAttribute('data-gk-token'));
-        const endpoint = (window.GlobKurier.get('api.endpoint') || (el && el.getAttribute('data-gk-rest-endpoint')) || '').replace(/&amp;/g, '&');
-        if (!el || !cartId || !token || !endpoint) {
-            done();
+        if (!form || form.gkValidationBound) {
             return;
         }
+        // Capture phase runs before PrestaShop's own submit handler
+        form.addEventListener('submit', onDeliverySubmit, true);
+        form.gkValidationBound = true;
+    };
 
-        const inline = {};
-        const $fields = $('#opc-delivery-address-fields');
-        if ($fields.length && !$fields.hasClass('d-none')) {
-            ['city', 'postcode', 'id_country'].forEach(function(name) {
-                const value = String($fields.find('[name="' + name + '"]').val() || '').trim();
-                if (value) {
-                    inline[name] = value;
-                }
-            });
+    // --- List ---
+
+    const setLoading = ($widget, loading) => {
+        $widget.find('.gk-pickup-loader').toggle(loading);
+        if (loading) {
+            $widget.find('.gk-pickup-empty').hide();
+        }
+    };
+
+    const renderList = ($widget) => {
+        const widgetState = state($widget);
+        const carrierId = $widget.attr('data-gk-carrier-id');
+        const points = widgetState.points.slice(0, LIST_SIZE);
+        // A point picked on the map (or restored from the cart) that isn't among the nearest
+        // ones is added as an extra, sixth item, so the selection stays visible in the list
+        if (widgetState.selected && !points.some((point) => point.id === widgetState.selected.id)) {
+            points.push(widgetState.selected);
         }
 
-        $.ajax({
-            url: endpoint,
-            method: 'POST',
-            dataType: 'json',
-            data: { id_cart: cartId, ajax: 1, action: 'getDeliveryAddress', token: token, id_country: inline.id_country || '' }
-        }).done(function(r) {
-            if (!r || !r.success) {
+        const html = points.map((point, index) => {
+            const checked = widgetState.selected && widgetState.selected.id === point.id;
+            // For a map point GK measures the distance from the map view's center, not from
+            // the delivery address, so the extra item shows none
+            const distance = index < LIST_SIZE ? formatDistance(point.distance) : '';
+            const hours = point.openingHours ? ` title="${escapeHtml(`${t('openingHours')}: ${point.openingHours}`)}"` : '';
+            return `
+                <li class="gk-pickup-item${checked ? ' is-selected' : ''}">
+                    <label class="gk-pickup-card"${hours}>
+                        <input type="radio" class="gk-pickup-radio" name="gk_pickup_${escapeHtml(carrierId)}"
+                               value="${escapeHtml(point.id)}"${checked ? ' checked' : ''}>
+                        <span class="gk-pickup-card-body">
+                            <span class="gk-pickup-card-name">${escapeHtml(point.name || point.id)}</span>
+                            <span class="gk-pickup-card-address">${escapeHtml(pointAddress(point))}</span>
+                        </span>
+                        <span class="gk-pickup-card-distance">${escapeHtml(distance)}</span>
+                    </label>
+                </li>`;
+        }).join('');
+
+        $widget.find('.gk-pickup-list').html(html);
+        $widget.find('.gk-pickup-empty').toggle(points.length === 0);
+    };
+
+    // The map shows every point of the current search (the list its first 5); a new
+    // search replaces them. Panning or zooming loads nothing.
+    const showPoints = ($widget, points) => {
+        const widgetState = state($widget);
+        widgetState.points = points;
+        widgetState.mapPoints = new Map(points.map((point) => [point.id, point]));
+        if (widgetState.selected) {
+            widgetState.mapPoints.set(widgetState.selected.id, widgetState.selected);
+        }
+        renderList($widget);
+        if (activeMap.$widget && activeMap.$widget[0] === $widget[0] && activeMap.map) {
+            activeMap.cluster.clearLayers();
+            Object.assign(activeMap, { markers: new Map(), fitted: false, selectedId: null });
+            refreshMarkers(true);
+            if (widgetState.selected) {
+                highlightMarker(widgetState.selected.id);
+            }
+        }
+    };
+
+    const loadNearest = ($widget) => {
+        const postcode = String($widget.attr('data-gk-delivery-postcode') || config('address.postcode') || '').trim();
+        const widgetState = state($widget);
+        const requestId = ++widgetState.requestId;
+        if (!postcode) {
+            showPoints($widget, []);
+            return;
+        }
+        setLoading($widget, true);
+        fetchPoints($widget, { mode: 'nearest', postcode })
+            .then((points) => {
+                if (requestId === widgetState.requestId) {
+                    widgetState.lastSource = 'list';
+                    // Search replaces the message text; the nearest list uses the default one
+                    const $empty = $widget.find('.gk-pickup-empty');
+                    $empty.text($empty.attr('data-default-text') || $empty.text());
+                    showPoints($widget, points);
+                }
+            }, () => {
+                if (requestId === widgetState.requestId) {
+                    showPoints($widget, []);
+                    $widget.find('.gk-pickup-empty').text(t('error')).show();
+                }
+            })
+            .always(() => setLoading($widget, false));
+    };
+
+    // Post code formats of the delivery country; a query matching one is searched as
+    // "nearest points to this post code", anything else as a text filter
+    const POSTCODE_PATTERNS = {
+        PL: /^\d{2}-?\d{3}$/,
+        CZ: /^\d{3} ?\d{2}$/,
+        SK: /^\d{3} ?\d{2}$/,
+        HU: /^\d{4}$/,
+        RO: /^\d{6}$/,
+        DE: /^\d{5}$/,
+        AT: /^\d{4}$/,
+        SE: /^\d{3} ?\d{2}$/,
+        DK: /^\d{4}$/,
+        NO: /^\d{4}$/,
+        FI: /^\d{5}$/,
+        LT: /^(LT-?)?\d{5}$/i,
+        LV: /^(LV-?)?\d{4}$/i,
+        EE: /^\d{5}$/,
+        NL: /^\d{4} ?[A-Z]{2}$/i,
+        BE: /^\d{4}$/,
+        FR: /^\d{5}$/,
+        IT: /^\d{5}$/,
+        ES: /^\d{5}$/,
+    };
+    // Other countries: digits are expected in a post code, a point id usually has letters too
+    const GENERIC_POSTCODE = /^(?=(?:\D*\d){3})[A-Z0-9][A-Z0-9 -]{2,9}$/i;
+
+    const looksLikePostcode = (query, countryIso) => (POSTCODE_PATTERNS[countryIso] || GENERIC_POSTCODE).test(query);
+
+    const widgetCountry = ($widget) => ($widget.attr('data-gk-delivery-country-iso') || config('address.countryIso') || 'PL').toUpperCase();
+
+    const search = ($widget) => {
+        const query = String($widget.find('input[name="pickup_town"]').val() || '').trim();
+        if (!query) {
+            loadNearest($widget);
+            return;
+        }
+        if (query.length < SEARCH_MIN_LENGTH) {
+            $widget.find('.gk-pickup-empty').text(t('searchMin')).show();
+            return;
+        }
+        const widgetState = state($widget);
+        const requestId = ++widgetState.requestId;
+        const byPostcode = looksLikePostcode(query, widgetCountry($widget));
+        const isCurrent = () => requestId === widgetState.requestId;
+
+        setLoading($widget, true);
+        $widget.find('.gk-pickup-empty').hide();
+        // Polish post codes are stored with a hyphen ("00-001")
+        const postcode = widgetCountry($widget) === 'PL' ? query.replace(/^(\d{2})(\d{3})$/, '$1-$2') : query;
+        fetchPoints($widget, byPostcode ? { mode: 'nearest', postcode } : { filter: query })
+            // Some point ids look like a post code (e.g. a 4-digit Packeta id in Hungary):
+            // nothing near such a "post code" means it was probably a point id
+            .then((points) => (byPostcode && !points.length ? fetchPoints($widget, { filter: query }) : points))
+            .then((points) => {
+                if (!isCurrent()) {
+                    return;
+                }
+                widgetState.lastSource = 'search';
+                showPoints($widget, points);
+                if (!points.length) {
+                    $widget.find('.gk-pickup-empty').text(`${t('noResults')} ${query}`).show();
+                }
+            }, () => {
+                if (isCurrent()) {
+                    $widget.find('.gk-pickup-empty').text(t('error')).show();
+                }
+            })
+            .always(() => {
+                if (isCurrent()) {
+                    setLoading($widget, false);
+                }
+            });
+    };
+
+    // --- Selection ---
+
+    const choosePoint = ($widget, point, source) => {
+        const widgetState = state($widget);
+        widgetState.selected = point;
+        widgetState.mapPoints.set(point.id, point);
+
+        const $value = $widget.find('select[name="pickup_point"]');
+        $value.html(`<option value="${escapeHtml(point.id)}">${escapeHtml(point.id)}</option>`).val(point.id);
+        $widget.find('.gk-pickup-error-banner').removeClass('is-visible');
+        renderList($widget);
+        highlightMarker(point.id);
+        updatePickupValidity();
+
+        callBackend($widget, 'savePickupPoint', {
+            id_carrier: $widget.attr('data-gk-carrier-id'),
+            point: point.id,
+            source,
+        }).then((response) => {
+            if (!response || !response.success) {
+                return $.Deferred().reject().promise();
+            }
+            enableCheckoutStep();
+            return response;
+        }).fail(() => {
+            widgetState.selected = null;
+            $value.html('<option value="0"></option>').val('0');
+            renderList($widget);
+            updatePickupValidity();
+            window.alert(t('saveError'));
+        });
+    };
+
+    // Restores the point saved for this cart (back navigation, page reload) when it belongs
+    // to this widget's carrier; its details come from a search by point id
+    const restoreSavedPoint = ($widget) => {
+        const savedType = $widget.attr('data-gk-saved-type');
+        const savedCode = $widget.attr('data-gk-saved-code');
+        if (!savedCode || savedType !== $widget.attr('data-gk-carrier-type')) {
+            return;
+        }
+        const placeholder = { id: savedCode, name: savedCode, address: '', city: '', postCode: '', distance: null };
+        state($widget).selected = placeholder;
+        $widget.find('select[name="pickup_point"]').html(`<option value="${escapeHtml(savedCode)}">${escapeHtml(savedCode)}</option>`).val(savedCode);
+        fetchPoints($widget, { filter: savedCode }).then((points) => {
+            const match = points.find((point) => point.id === savedCode);
+            if (match && state($widget).selected && state($widget).selected.id === savedCode) {
+                state($widget).selected = match;
+                renderList($widget);
+            }
+        });
+    };
+
+    const resetWidget = ($widget) => {
+        const widgetState = state($widget);
+        widgetState.points = [];
+        widgetState.mapPoints.clear();
+        widgetState.selected = null;
+        widgetState.requestId++;
+        $widget.attr('data-gk-saved-code', '');
+        $widget.find('select[name="pickup_point"]').html('<option value="0"></option>').val('0');
+        $widget.find('.gk-pickup-list').empty();
+        $widget.find('.gk-pickup-empty').hide();
+        $widget.find('.gk-pickup-error-banner').removeClass('is-visible');
+        closeMap($widget);
+    };
+
+    // --- Map (Leaflet loaded on demand) ---
+
+    const activeMap = { $widget: null, map: null, cluster: null, markers: new Map(), selectedId: null, fitted: false };
+    let leafletPromise = null;
+
+    const loadAsset = (tag, attributes) => new Promise((resolve, reject) => {
+        const el = document.createElement(tag);
+        Object.assign(el, attributes);
+        el.onload = resolve;
+        el.onerror = reject;
+        document.head.appendChild(el);
+    });
+
+    const ensureLeaflet = () => {
+        if (window.L && window.L.markerClusterGroup) {
+            return Promise.resolve();
+        }
+        if (!leafletPromise) {
+            leafletPromise = Promise.all([
+                loadAsset('link', { rel: 'stylesheet', href: LEAFLET.css }),
+                loadAsset('link', { rel: 'stylesheet', href: LEAFLET.clusterCss }),
+                loadAsset('link', { rel: 'stylesheet', href: LEAFLET.clusterDefaultCss }),
+                window.L ? Promise.resolve() : loadAsset('script', { src: LEAFLET.js }),
+            ])
+                .then(() => (window.L.markerClusterGroup ? null : loadAsset('script', { src: LEAFLET.clusterJs })))
+                .catch((error) => {
+                    leafletPromise = null;
+                    throw error;
+                });
+        }
+        return leafletPromise;
+    };
+
+    const markerIcon = (selected) => window.L.divIcon({
+        className: `gk-map-marker${selected ? ' is-selected' : ''}`,
+        html: '<span></span>',
+        iconSize: [24, 24],
+        iconAnchor: [12, 24],
+        popupAnchor: [0, -22],
+    });
+
+    const popupHtml = (point) => `
+        <div class="marker-info">
+            <p><strong>${escapeHtml(point.name || point.id)}</strong></p>
+            <p>${escapeHtml(pointAddress(point))}</p>
+            ${point.openingHours ? `<p class="marker-info-hours">${escapeHtml(point.openingHours)}</p>` : ''}
+            <p><button type="button" class="btn btn-primary btn-sm marker-info-link" data-point-id="${escapeHtml(point.id)}">${escapeHtml(t('select'))}</button></p>
+        </div>`;
+
+    const refreshMarkers = (fit) => {
+        const { map, cluster, $widget } = activeMap;
+        if (!map || !$widget) {
+            return;
+        }
+        const widgetState = state($widget);
+        widgetState.mapPoints.forEach((point) => {
+            if (activeMap.markers.has(point.id) || typeof point.latitude !== 'number' || typeof point.longitude !== 'number') {
                 return;
             }
-            applyDeliveryAddress(inline.city
-                ? { city: inline.city, postcode: inline.postcode || '', countryIso: r.countryIso || '' }
-                : { city: r.city || '', postcode: r.postcode || '', countryIso: r.countryIso || '' });
-        }).always(done);
+            const marker = window.L.marker([point.latitude, point.longitude], {
+                icon: markerIcon(widgetState.selected && widgetState.selected.id === point.id),
+            }).bindPopup(popupHtml(point));
+            activeMap.markers.set(point.id, marker);
+            cluster.addLayer(marker);
+        });
+        if (fit && !activeMap.fitted) {
+            const listed = widgetState.points.filter((point) => typeof point.latitude === 'number');
+            if (listed.length) {
+                activeMap.fitted = true;
+                map.fitBounds(listed.slice(0, LIST_SIZE).map((point) => [point.latitude, point.longitude]), { padding: [30, 30], maxZoom: 16 });
+            }
+        }
+    };
+
+    const highlightMarker = (pointId) => {
+        if (!activeMap.map) {
+            return;
+        }
+        const previous = activeMap.markers.get(activeMap.selectedId);
+        if (previous) {
+            previous.setIcon(markerIcon(false));
+        }
+        const marker = activeMap.markers.get(pointId);
+        if (marker) {
+            marker.setIcon(markerIcon(true));
+        }
+        activeMap.selectedId = pointId;
+    };
+
+    const openMap = ($widget) => {
+        const $container = $widget.find('.gk-map-container');
+        const $button = $widget.find('.gk-pickup-more');
+        if (activeMap.$widget && activeMap.$widget[0] !== $widget[0]) {
+            closeMap(activeMap.$widget);
+        }
+        $container.show();
+        $button.text(t('hideMap')).attr('aria-expanded', 'true');
+
+        ensureLeaflet().then(() => {
+            if (activeMap.map) {
+                activeMap.map.invalidateSize();
+                return;
+            }
+            const widgetState = state($widget);
+            const first = widgetState.points.find((point) => typeof point.latitude === 'number');
+            const map = window.L.map($container[0], {
+                center: first ? [first.latitude, first.longitude] : [52.07, 19.48],
+                zoom: first ? 14 : 6,
+                scrollWheelZoom: true,
+            });
+            window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap contributors',
+                maxZoom: 19,
+                minZoom: 3,
+            }).addTo(map);
+            const cluster = window.L.markerClusterGroup({ maxClusterRadius: 60, spiderfyOnMaxZoom: true, showCoverageOnHover: false });
+            map.addLayer(cluster);
+
+            Object.assign(activeMap, { $widget, map, cluster, markers: new Map(), fitted: false, selectedId: null });
+            refreshMarkers(true);
+            if (widgetState.selected) {
+                highlightMarker(widgetState.selected.id);
+            }
+            setTimeout(() => map.invalidateSize(), 100);
+        }).catch(() => {
+            $container.html(`<p class="gk-map-error">${escapeHtml(t('mapError'))}</p>`);
+        });
+    };
+
+    function closeMap($widget) {
+        const $container = $widget.find('.gk-map-container');
+        $container.hide();
+        $widget.find('.gk-pickup-more').text(t('showMap')).attr('aria-expanded', 'false');
+        if (activeMap.$widget && activeMap.$widget[0] === $widget[0]) {
+            if (activeMap.map) {
+                activeMap.map.remove();
+            }
+            Object.assign(activeMap, { $widget: null, map: null, cluster: null, markers: new Map(), selectedId: null, fitted: false });
+            $container.empty();
+        }
     }
 
-    function applyDeliveryAddress(address) {
+    // --- Delivery address (One Page Checkout changes it without a page reload) ---
+
+    const applyDeliveryAddress = (address) => {
         const $widgets = $('.gk-pickup-widget');
-        const changed = $widgets.first().attr('data-gk-delivery-city') !== address.city
-            || $widgets.first().attr('data-gk-delivery-postcode') !== address.postcode;
-        $widgets.each(function() {
+        const changed = $widgets.first().attr('data-gk-delivery-postcode') !== address.postcode
+            || $widgets.first().attr('data-gk-delivery-country-iso') !== address.countryIso;
+        $widgets.each(function () {
             const $widget = $(this);
             $widget.attr('data-gk-delivery-city', address.city);
             $widget.attr('data-gk-delivery-postcode', address.postcode);
@@ -633,314 +639,196 @@ $(function () {
                 $widget.attr('data-gk-delivery-country-iso', address.countryIso);
             }
             if (changed) {
-                // A new address replaces the customer's own search query
-                $widget.removeAttr('data-gk-user-edited');
+                state($widget).points = [];
             }
         });
-        if (window.GlobKurier.config) {
-            const current = window.GlobKurier.config.address || {};
-            window.GlobKurier.config.address = {
-                city: address.city,
-                postcode: address.postcode,
-                countryIso: address.countryIso || current.countryIso || ''
-            };
+        if (window.GlobKurier && window.GlobKurier.config) {
+            window.GlobKurier.config.address = Object.assign({}, window.GlobKurier.config.address, address);
         }
-    }
+    };
 
-    // --- Countries map / country ID resolution ---
-
-    function resolveGkCountryId(isoCode, callback) {
-        const iso = (isoCode || '').toUpperCase();
-        if (!iso) { return callback(null, null); }
-
-        const map = window.GlobKurier.get('countriesMap');
-        if (map && typeof map === 'object' && !Array.isArray(map) && map[iso]) {
-            return callback(null, map[iso]);
+    // Inline address fields when filled in (guest, new address), otherwise the cart's address
+    const refreshOpcDeliveryAddress = () => {
+        const $widget = $('.gk-pickup-widget').first();
+        if (!$widget.length) {
+            return $.Deferred().resolve().promise();
         }
-
-        $.getJSON(baseApiUrl + 'countries').done(function(list) {
-            const fetched = {};
-            if (Array.isArray(list)) {
-                list.forEach(function(c) {
-                    if (c && c.isoCode) { fetched[c.isoCode.toUpperCase()] = c.id; }
-                });
-            }
-            callback(null, fetched[iso] || null);
-        }).fail(function() {
-            callback(null, null);
-        });
-    }
-
-    // --- Terminal list helpers ---
-
-    function updateTerminalPoints($widget, r, town) {
-        cachedPoints = r;
-        fillDropdownWithTerminals($widget);
-        setTimeout(function() {
-            drawMap($widget);
-            if (r.length === 0) {
-                $widget.find('.no_results b').text(town);
-                $widget.find('.no_results').show();
-            } else {
-                setTimeout(function() { centerMapToTown(town); }, 300);
-            }
-        }, 150);
-    }
-
-    function fillDropdownWithTerminals($widget) {
-        const $select = $widget.find('select[name="pickup_point"]');
-        $select.find('option').remove();
-        $widget.find('.pickup-result > span').show();
-
-        if (cachedPoints && cachedPoints.length) {
-            $widget.find('.no_inpost_point').hide();
-            const options = cachedPoints.map(function(v) {
-                return '<option value="' + v.id + '">' + v.city + ' - ' + v.address + ' [' + v.id + ' - ' + v.name + ']</option>';
-            });
-            options.unshift('<option value="0" selected>Proszę wybrać</option>');
-            $select.append(options);
-            $select.show();
-            $select.val('0');
-            // A fresh search re-fills the same <select> and re-initializes Select2 on
-            // it without ever destroying the previous instance — left unguarded, each
-            // search stacks another select2-container span (its own random id) on top
-            // of the old one, leaving a dead one blocking clicks on the new one.
-            if ($select.hasClass('select2-hidden-accessible')) {
-                $select.select2('destroy');
-            }
-            $select.select2({ width: '100%' });
-        } else {
-            $select.hide();
-            $widget.find('.no_inpost_point').show();
-        }
-    }
-
-    // --- Map ---
-
-    function drawMap($widget) {
-        const $mapContainer = $widget.find('.gk-map-container');
-        const mapEl = $mapContainer[0];
-        if (!mapEl || isMapInitializing) return;
-
-        if (!leafletMap) {
-            isMapInitializing = true;
-            setTimeout(function() {
-                try {
-                    if (typeof L === 'undefined') {
-                        mapInitRetries++;
-                        isMapInitializing = false;
-                        if (mapInitRetries >= maxMapInitRetries) {
-                            console.error('GlobKurier: Leaflet failed to load after ' + maxMapInitRetries + ' attempts');
-                            $mapContainer.html('<div style="padding:20px;text-align:center;color:red;">Błąd ładowania mapy. Odśwież stronę.</div>');
-                            return;
-                        }
-                        setTimeout(function() { drawMap($widget); }, 500);
-                        return;
-                    }
-
-                    mapInitRetries = 0;
-
-                    if (leafletMap) {
-                        isMapInitializing = false;
-                        leafletMap.invalidateSize();
-                        addMarkersToMap($widget);
-                        return;
-                    }
-
-                    // Guard: Leaflet marks already-initialized containers with _leaflet_id
-                    if (mapEl._leaflet_id) {
-                        isMapInitializing = false;
-                        addMarkersToMap($widget);
-                        return;
-                    }
-
-                    leafletMap = L.map(mapEl, {
-                        center: [51.9194, 19.1451],
-                        zoom: 6,
-                        scrollWheelZoom: true,
-                        zoomControl: true,
-                        preferCanvas: false,
-                        attributionControl: true
-                    });
-
-                    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                        attribution: '© OpenStreetMap contributors',
-                        maxZoom: 19,
-                        minZoom: 3,
-                        tileSize: 256,
-                        updateWhenIdle: false,
-                        keepBuffer: 2
-                    }).addTo(leafletMap);
-
-                    isMapInitializing = false;
-
-                    setTimeout(function() {
-                        if (leafletMap) leafletMap.invalidateSize(true);
-                    }, 100);
-
-                    addMarkersToMap($widget);
-                } catch (e) {
-                    console.error('GlobKurier: error initializing map:', e);
-                    isMapInitializing = false;
-                    if (leafletMap) {
-                        try { leafletMap.remove(); } catch (ce) {}
-                        leafletMap = null;
-                    }
-                }
-            }, 200);
-        } else {
-            setTimeout(function() {
-                if (leafletMap) {
-                    try {
-                        leafletMap.invalidateSize();
-                        addMarkersToMap($widget);
-                    } catch (e) {
-                        console.error('GlobKurier: error updating map:', e);
-                    }
-                }
-            }, 50);
-        }
-    }
-
-    function addMarkersToMap($widget) {
-        if (!leafletMap || typeof L === 'undefined') return;
-
-        const $mapContainer = $widget.find('.gk-map-container');
-        if (cachedPoints && cachedPoints.length > 0) {
-            $mapContainer.show();
-            setTimeout(function() {
-                if (leafletMap) leafletMap.invalidateSize(true);
-            }, 50);
-        } else {
-            $mapContainer.hide();
-        }
-
-        if (markerClusterGroup) {
-            leafletMap.removeLayer(markerClusterGroup);
-        }
-
-        markerClusterGroup = L.markerClusterGroup({
-            maxClusterRadius: 80,
-            spiderfyOnMaxZoom: true,
-            showCoverageOnHover: true,
-            zoomToBoundsOnClick: true
-        });
-
-        leafletMarkers = [];
-        let validCount = 0;
-
-        (cachedPoints || []).forEach(function(item) {
-            const lat = parseFloat(item.latitude);
-            const lng = parseFloat(item.longitude);
-            if (isNaN(lat) || isNaN(lng)) return;
-
-            try {
-                const marker = L.marker([lat, lng]).bindPopup(
-                    '<div class="marker-info">' +
-                    '<p><strong>' + (item.name || '') + '</strong></p>' +
-                    '<p>' + (item.address || '') + '</p>' +
-                    '<p>' + (item.city || '') + ' ' + (item.postCode || '') + '</p>' +
-                    '<p><a data-terminalId="' + item.id + '" class="marker-info-link btn btn-primary btn-gk-primary">Wybierz</a></p>' +
-                    '</div>'
-                );
-
-                marker.on('click', function() {
-                    $widget.find('select[name="pickup_point"]').val(item.id).trigger('change');
-                });
-
-                markerClusterGroup.addLayer(marker);
-                leafletMarkers.push(marker);
-                validCount++;
-            } catch (e) {
-                console.error('GlobKurier: error adding marker for point:', item.id, e);
-            }
-        });
-
-        leafletMap.addLayer(markerClusterGroup);
-
-        if (validCount > 0) {
-            setTimeout(function() {
-                const isInitialLoad = cachedPoints.length === allCachedPoints.length;
-                if (isInitialLoad) {
-                    setTimeout(fitMapToPoints, 500);
-                }
-            }, 200);
-        }
-    }
-
-    function centerMapToTown(town) {
-        if (!leafletMap) return;
-        $.getJSON('https://nominatim.openstreetmap.org/search', {
-            q: town,
-            format: 'json',
-            addressdetails: 1,
-            limit: 1
-        }, function(data) {
-            if (data && data.length > 0) {
-                leafletMap.setView([data[0].lat, data[0].lon], 12);
-            }
-        });
-    }
-
-    function fitMapToPoints() {
-        if (!leafletMap || !markerClusterGroup) return;
-        try {
-            const group = new L.featureGroup();
-            let valid = 0;
-            markerClusterGroup.eachLayer(function(marker) {
-                const ll = marker.getLatLng();
-                if (ll.lat >= 40 && ll.lat <= 70 && ll.lng >= -10 && ll.lng <= 40) {
-                    group.addLayer(marker);
-                    valid++;
+        const inline = {};
+        const $fields = $('#opc-delivery-address-fields');
+        if ($fields.length && !$fields.hasClass('d-none')) {
+            ['city', 'postcode', 'id_country'].forEach((name) => {
+                const value = String($fields.find(`[name="${name}"]`).val() || '').trim();
+                if (value) {
+                    inline[name] = value;
                 }
             });
-            if (valid > 0) {
-                leafletMap.fitBounds(group.getBounds(), { padding: [20, 20], maxZoom: 15 });
-            } else {
-                leafletMap.setView([52.0693, 19.4803], 6);
+        }
+        return callBackend($widget, 'getDeliveryAddress', { id_country: inline.id_country || '' })
+            .then((response) => {
+                if (!response || !response.success) {
+                    return;
+                }
+                applyDeliveryAddress(inline.postcode
+                    ? { city: inline.city || '', postcode: inline.postcode, countryIso: response.countryIso || '' }
+                    : { city: response.city || '', postcode: response.postcode || '', countryIso: response.countryIso || '' });
+            })
+            .then(null, () => null);
+    };
+
+    // PrestaShop's checkout-delivery.js submits the delivery form on a change of any input
+    // inside #js-delivery, which would reload the step on every point picked (or on leaving
+    // the search field). Change events are therefore handled and stopped on the widget itself.
+    const bindWidget = ($widget) => {
+        if ($widget.data('gkBound')) {
+            return;
+        }
+        $widget.data('gkBound', true);
+        const $empty = $widget.find('.gk-pickup-empty');
+        $empty.attr('data-default-text', $empty.text().trim());
+        $widget.on('change', 'input', function (e) {
+            e.stopPropagation();
+            if (!this.classList.contains('gk-pickup-radio')) {
+                return;
             }
-        } catch (e) {
-            console.error('GlobKurier: error fitting map to points:', e);
-        }
-    }
-
-    function highlightSelectedPointOnMap(pointId) {
-        if (!leafletMap || !markerClusterGroup) return;
-
-        if (selectedMarker) {
-            selectedMarker.setIcon(L.icon({
-                iconUrl: 'https://unpkg.com/leaflet@1.7.1/dist/images/marker-icon.png',
-                shadowUrl: 'https://unpkg.com/leaflet@1.7.1/dist/images/marker-shadow.png',
-                iconSize: [25, 41], iconAnchor: [12, 41], popupAnchor: [1, -34], shadowSize: [41, 41]
-            }));
-            selectedMarker = null;
-        }
-
-        markerClusterGroup.eachLayer(function(marker) {
-            const popup = marker.getPopup();
-            if (popup && popup.getContent().includes('data-terminalId="' + pointId + '"')) {
-                marker.setIcon(L.icon({
-                    iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-green.png',
-                    shadowUrl: 'https://unpkg.com/leaflet@1.7.1/dist/images/marker-shadow.png',
-                    iconSize: [25, 41], iconAnchor: [12, 41], popupAnchor: [1, -34], shadowSize: [41, 41]
-                }));
-                selectedMarker = marker;
-                const targetZoom = Math.max(leafletMap.getZoom(), 18);
-                leafletMap.flyTo(marker.getLatLng(), targetZoom, { animate: true, duration: 1.5, easeLinearity: 0.25 });
+            const widgetState = state($widget);
+            const point = widgetState.points.find((item) => item.id === this.value)
+                || (widgetState.selected && widgetState.selected.id === this.value ? widgetState.selected : null)
+                || widgetState.mapPoints.get(this.value);
+            if (point) {
+                choosePoint($widget, point, widgetState.lastSource === 'search' ? 'search' : 'list');
             }
         });
+    };
+
+    // --- Entry point: delivery step shown or refreshed ---
+
+    const activateWidget = () => {
+        $('.gk-pickup-widget').each(function () {
+            bindWidget($(this));
+        });
+        moveWidgetsToCarrierRows();
+        syncWidgetVisibility();
+        const $widget = getActiveWidget();
+        if (!$widget.length) {
+            return;
+        }
+        const widgetState = state($widget);
+        if (!widgetState.selected) {
+            restoreSavedPoint($widget);
+        }
+        // A list the customer already has stays across checkout refreshes. Without one (first
+        // show, or back from another carrier, which clears it) the customer's own query in
+        // the search field is run again, otherwise the nearest points are loaded.
+        if (widgetState.points.length) {
+            renderList($widget);
+        } else if (String($widget.find('input[name="pickup_town"]').val() || '').trim()) {
+            search($widget);
+        } else {
+            loadNearest($widget);
+        }
+    };
+
+    const deletePickupPoint = () => {
+        const $widget = $('.gk-pickup-widget').first();
+        if ($widget.length) {
+            callBackend($widget, 'deletePickupPoint');
+        }
+    };
+
+    // --- Events ---
+
+    $(document).on('click', '.gk-pickup-widget .search-button', function (e) {
+        e.preventDefault();
+        search($(this).closest('.gk-pickup-widget'));
+    });
+
+    $(document).on('keydown', '.gk-pickup-widget input[name="pickup_town"]', function (e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            const $widget = $(this).closest('.gk-pickup-widget');
+            clearTimeout(state($widget).typingTimer);
+            search($widget);
+        }
+    });
+
+    // Searches as the customer types: a complete post code of the delivery country gives the
+    // 5 nearest points right away, other text is searched from 3 characters on
+    $(document).on('input', '.gk-pickup-widget input[name="pickup_town"]', function () {
+        const $widget = $(this).closest('.gk-pickup-widget');
+        const widgetState = state($widget);
+        const query = String(this.value || '').trim();
+        $widget.find('.gk-pickup-error-banner').removeClass('is-visible');
+        clearTimeout(widgetState.typingTimer);
+        if (query && query.length < SEARCH_MIN_LENGTH) {
+            return;
+        }
+        widgetState.typingTimer = setTimeout(() => search($widget), SEARCH_DEBOUNCE_MS);
+    });
+
+    $(document).on('click', '.gk-pickup-widget .gk-pickup-more', function (e) {
+        e.preventDefault();
+        const $widget = $(this).closest('.gk-pickup-widget');
+        if ($widget.find('.gk-map-container').is(':visible')) {
+            closeMap($widget);
+        } else {
+            openMap($widget);
+        }
+    });
+
+    $(document).on('click', '.gk-pickup-widget .marker-info-link', function (e) {
+        e.preventDefault();
+        const $widget = $(this).closest('.gk-pickup-widget');
+        const point = state($widget).mapPoints.get(String($(this).attr('data-point-id')));
+        if (point) {
+            choosePoint($widget, point, 'map');
+        }
+        if (activeMap.map) {
+            activeMap.map.closePopup();
+        }
+    });
+
+    // Another carrier picked: the saved point no longer applies
+    $(document).on('click', CARRIER_RADIOS, () => {
+        $('.gk-pickup-widget').each(function () {
+            resetWidget($(this));
+        });
+        deletePickupPoint();
+        updatePickupValidity();
+        return true;
+    });
+
+    if (window.prestashop && typeof window.prestashop.on === 'function') {
+        window.prestashop.on('updatedDeliveryForm', () => {
+            const form = document.getElementById('js-delivery');
+            if (form) {
+                form.gkValidationBound = false;
+            }
+            bindDeliveryValidation();
+            // Lets PS finish injecting the carrier extra content
+            setTimeout(activateWidget, 50);
+        });
+
+        // OPC: the carrier list was re-rendered (address change) or a carrier was picked. Both
+        // fire together after a refresh - the timer merges them into one search.
+        let opcRefreshTimer = null;
+        const scheduleOpcRefresh = () => {
+            clearTimeout(opcRefreshTimer);
+            opcRefreshTimer = setTimeout(() => refreshOpcDeliveryAddress().then(activateWidget), 50);
+        };
+        window.prestashop.on('opcCarriersUpdated', scheduleOpcRefresh);
+        window.prestashop.on('opcCarrierSelected', scheduleOpcRefresh);
     }
 
-    // --- Init ---
+    // Unlocks the delivery step continue button after a pickup point is saved
+    function enableCheckoutStep() {
+        $('#checkout-delivery-step .content').show();
+        $('button[name="confirmDeliveryOption"]').prop('disabled', false).removeClass('disabled');
+    }
 
-    bindDeliveryValidation();
-    // Trigger auto-search for the carrier that is already selected on page load
-    setTimeout(triggerAutoSearch, 50);
-});
-
-// Unlocks the delivery step continue button after a pickup point is saved
-function enableCheckoutStep() {
-    $('.no_inpost_point_selected').hide();
-    $('#checkout-delivery-step .content').show();
-    $('button[name="confirmDeliveryOption"]').prop('disabled', false).removeClass('disabled');
-}
+    $(() => {
+        document.addEventListener('click', onOpcSubmit, true);
+        document.addEventListener('submit', onOpcSubmit, true);
+        bindDeliveryValidation();
+        setTimeout(activateWidget, 50);
+    });
+})();

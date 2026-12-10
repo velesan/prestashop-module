@@ -55,7 +55,7 @@ class Globkuriermodule extends Module
     {
         $this->name = 'globkuriermodule';
         $this->tab = 'shipping_logistics';
-        $this->version = '3.6.1';
+        $this->version = '3.7.0';
         $this->author = 'GlobKurier.pl';
         $this->need_instance = 0;
         $this->bootstrap = true;
@@ -65,7 +65,7 @@ class Globkuriermodule extends Module
 
         $this->displayName = $this->l('Globkurier integration');
         $this->description = $this->l('Official Globkurier integrationmodule for sending parcels');
-        $this->ps_versions_compliancy = ['min' => '1.6', 'max' => _PS_VERSION_];
+        $this->ps_versions_compliancy = ['min' => '1.7.7.0', 'max' => _PS_VERSION_];
         $this->link = new Link();
     }
 
@@ -137,6 +137,7 @@ class Globkuriermodule extends Module
         Configuration::deleteByName('GLOBKURIER2_LIVE_MODE');
         Configuration::deleteByName('GLOBKURIER_GITHUB_LATEST_VER');
         Configuration::deleteByName('GLOBKURIER_GITHUB_CACHE_TIME');
+        Globkuriermodule\Pickup\PointsService::forgetToken();
         ModuleTabs::uninstall();
         // include(dirname(__FILE__).'/sql/uninstall.php');
         Config::purge();
@@ -169,7 +170,25 @@ class Globkuriermodule extends Module
 
         $config = new Config();
         if (Tools::getValue('action') == 'updateConfig' && $this->validateConfigFields()) {
+            // A login attempt (password posted) is checked with GlobKurier before anything
+            // is saved: wrong credentials must neither replace working ones nor end in a
+            // silent return to the login form
+            $loginError = $this->checkPostedCredentials($config);
+            if ($loginError !== null) {
+                $this->context->cookie->__set('gk_login_attempt', (string) Tools::getValue('config_login'));
+                $this->context->cookie->write();
+                Tools::redirectAdmin(
+                    $this->context->link->getAdminLink('AdminModules')
+                    . '&configure=' . $this->name
+                    . '&token=' . Tools::getAdminTokenLite('AdminModules')
+                    . '&gk_login_error=' . $loginError
+                );
+            }
+
             $return = $config->update();
+            // New credentials or API environment: drop the checkout's cached token and
+            // a remembered failed login
+            Globkuriermodule\Pickup\PointsService::forgetToken();
 
             // Redirect (Post/Redirect/Get) instead of rendering the result of this POST
             // directly: otherwise the browser's history entry for this page IS the POST,
@@ -183,6 +202,23 @@ class Globkuriermodule extends Module
                 . '&token=' . Tools::getAdminTokenLite('AdminModules')
                 . '&gk_saved=' . ($return ? '1' : '0')
             );
+        }
+
+        $loginError = Tools::getValue('gk_login_error');
+        if ($loginError === 'credentials') {
+            $this->context->smarty->assign([
+                'error_info' => $this->l('Wrong GlobKurier e-mail or password.'),
+            ]);
+        } elseif ($loginError === 'connection') {
+            $this->context->smarty->assign([
+                'error_info' => $this->l('Could not connect to GlobKurier to check the login details. Try again in a moment.'),
+            ]);
+        }
+        // E-mail typed in the failed attempt, shown again in the login form
+        $loginAttempt = (string) $this->context->cookie->__get('gk_login_attempt');
+        if ($loginAttempt !== '') {
+            $this->context->cookie->__unset('gk_login_attempt');
+            $this->context->cookie->write();
         }
 
         if (Tools::getValue('gk_saved') === '1') {
@@ -203,9 +239,9 @@ class Globkuriermodule extends Module
             'config' => $config,
             'submited' => Tools::getValue('action') == 'updateConfig' ? true : false,
             'newParcelPageLink' => $this->link->getAdminLink('AdminGlobkurierPlaceOrder'),
-            'getCachePointsLink' => $this->link->getAdminLink('AdminGlobkurierPlaceOrder') . '&ajax=1&action=getAllPickupPoints',
             'baseurl' => $this->_path,
             'gkIsAuthenticated' => $gkIsAuthenticated,
+            'gk_login_attempt' => $loginError ? $loginAttempt : '',
         ]);
 
         $carriers = [];
@@ -214,8 +250,10 @@ class Globkuriermodule extends Module
         $currentPaymentId = 0;
         $gkPrepaidBalance = null;
 
+        $gkPointCarriers = [];
         if ($gkIsAuthenticated) {
             $carriers = Carrier::getCarriers($this->context->language->id);
+            $gkPointCarriers = (new Globkuriermodule\Pickup\PointsService($config))->getPointCarriers();
             $countries = $api->getCountries();
             $latestVersion = $this->getLatestGithubVersion();
             $currentPaymentId = Config::normalizeLegacyPaymentType($config->defaultPaymentType);
@@ -268,6 +306,18 @@ class Globkuriermodule extends Module
             'gk_template_count' => count($gkTemplatesArr),
             'configAjaxUrl' => $configAjaxUrl,
             'orderStatuses' => $orderStatuses,
+            'gk_pickup_carriers_json' => json_encode(
+                Globkuriermodule\Pickup\PickupCarriers::getRows($config),
+                JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP
+            ),
+            'gk_point_carriers_json' => json_encode($gkPointCarriers, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP),
+            'gk_ps_carriers_json' => json_encode(array_map(static function (array $carrier): array {
+                return [
+                    'reference' => (int) $carrier['id_reference'],
+                    'name' => (string) $carrier['name'],
+                    'active' => (bool) $carrier['active'],
+                ];
+            }, $carriers), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP),
         ]);
         // Load jQuery-based config page script (Angular removed).
         // Cache-busted with filemtime so browsers always pick up JS edits
@@ -579,14 +629,54 @@ class Globkuriermodule extends Module
         exit;
     }
 
+    /**
+     * Checks the login details posted with the config form against GlobKurier.
+     *
+     * @return string|null null when no password was posted or the login succeeded,
+     *                     'credentials' when GlobKurier rejected them, 'connection' when it
+     *                     could not be reached
+     */
+    private function checkPostedCredentials(Config $config): ?string
+    {
+        $password = (string) Tools::getValue('config_password');
+        if ($password === '') {
+            return null;
+        }
+        $login = trim((string) Tools::getValue('config_login'));
+        $env = Tools::getValue('config_gkApiEnv');
+        $env = $env === false ? (isset($config->gkApiEnv) ? (int) $config->gkApiEnv : 1) : (int) $env;
+
+        $api = new Globkuriermodule\Common\GlobkurierApi($login, $password, $config->apiKey, $env);
+        try {
+            $api->login();
+        } catch (Globkuriermodule\Common\ServerErrorException $e) {
+            // GlobKurier answered with an error: {"general": ["Wrong email or password"]}
+            return 'credentials';
+        } catch (Exception $e) {
+            Globkuriermodule\Common\Logger::error('GK login check: ' . $e->getMessage());
+
+            return $login === '' ? 'credentials' : 'connection';
+        }
+
+        return null;
+    }
+
     private function validateConfigFields()
     {
         $valid = true;
-        $ruchCarrier = (int) Tools::getValue('config_paczkaRuchCarrier');
-        $inpostCarrier = (int) Tools::getValue('config_inPostCarrier');
-        if ($inpostCarrier != 0 && $inpostCarrier == $ruchCarrier) {
-            $this->context->controller->errors[] = $this->l('You cant use same carrier for two services');
-            $valid = false;
+        $posted = Tools::getValue('config_pickupCarriers');
+        if ($posted !== false) {
+            $rows = json_decode((string) $posted, true);
+            $references = [];
+            foreach (is_array($rows) ? $rows : [] as $row) {
+                $reference = isset($row['reference']) ? (int) $row['reference'] : 0;
+                if ($reference && isset($references[$reference])) {
+                    $this->context->controller->errors[] = $this->l('You cant use same carrier for two services');
+                    $valid = false;
+                    break;
+                }
+                $references[$reference] = true;
+            }
         }
 
         return $valid;
@@ -667,42 +757,16 @@ class Globkuriermodule extends Module
     }
 
     /**
-     * Displays and loads the scripts related to parcel locker selection
+     * Kept registered for existing installs. Pickup widgets are rendered by
+     * hookDisplayAfterCarrier on every supported version (PrestaShop 1.7.7+).
      *
-     * @param $params
+     * @param array $params
      *
      * @return string
      */
     public function hookDisplayCarrierList($params)
     {
-        // PS 1.7+ is handled by hookDisplayCarrierExtraContent (per-carrier widget)
-        if (version_compare(_PS_VERSION_, '1.7.0', '>=')) {
-            return '';
-        }
-
-        // PS 1.6 fallback
-        $config = new Config();
-        if (!$config->inPostEnabled && !$config->inPostCODEnabled && !$config->paczkaRuchEnabled && !$config->pocztex48owpEnabled) {
-            return '';
-        }
-        $address = new Address($this->context->cart->id_address_delivery);
-        $terminalPickupManager = new Globkuriermodule\TerminalPickup\TerminalPickupManager();
-        $savedPickup = $terminalPickupManager->getByCartId($params['cart']->id);
-        $this->smarty->assign([
-            'globConfig' => $config,
-            'cart_id' => $params['cart']->id,
-            'rest_endpoint' => $this->context->link->getModuleLink($this->name, 'restinterface', [], true),
-            'gk_token' => $this->encryptCartId($params['cart']->id),
-            'baseurl' => 'https://' . $this->context->shop->domain . $this->context->shop->physical_uri,
-            'city' => $address->city,
-            'postcode' => $address->postcode,
-            'country_iso' => Country::getIsoById($address->id_country) ?: 'PL',
-            'countries_map_json' => json_encode($this->getGkCountriesMap($config)) ?: '{}',
-            'saved_pickup_type' => $savedPickup ? $savedPickup['type'] : null,
-            'saved_pickup_code' => $savedPickup ? $savedPickup['code'] : null,
-        ]);
-
-        return $this->display(__FILE__, 'views/templates/hooks/carrier_list.tpl');
+        return '';
     }
 
     /**
@@ -756,39 +820,19 @@ class Globkuriermodule extends Module
     }
 
     /**
-     * Returns a map of configured pickup carrier IDs to their service info.
+     * Returns a map of configured pickup carrier IDs to their GK carrier binding.
      *
      * @param Config $config
      *
-     * @return array<int, array{serviceCode: string, type: string, isCod: bool}>
+     * @return array<int, array{carrierName: string, serviceCode: string, type: string, cod: bool}>
      */
     private function buildPickupCarrierMap(Config $config): array
     {
-        $map = [];
-        if ($config->inPostEnabled && $config->inPostCarrier) {
-            $map[(int) $config->inPostCarrier] = ['serviceCode' => 'PACZKOMAT', 'type' => 'inpost', 'isCod' => false];
-        }
-        if ($config->inPostCODEnabled && $config->inPostCODCarrier) {
-            $map[(int) $config->inPostCODCarrier] = ['serviceCode' => 'PACZKOMAT', 'type' => 'inpost', 'isCod' => true];
-        }
-        if ($config->paczkaRuchEnabled && $config->paczkaRuchCarrier) {
-            $map[(int) $config->paczkaRuchCarrier] = ['serviceCode' => 'ORLEN PACZKA', 'type' => 'ruch', 'isCod' => false];
-        }
-        if ($config->pocztex48owpEnabled && $config->pocztex48owpCarrier) {
-            $map[(int) $config->pocztex48owpCarrier] = ['serviceCode' => 'POCZTA POLSKA', 'type' => 'pocztex48owp', 'isCod' => false];
-        }
-        if ($config->dhlparcelEnabled && $config->dhlparcelCarrier) {
-            $map[(int) $config->dhlparcelCarrier] = ['serviceCode' => 'DHL PARCEL', 'type' => 'dhlparcel', 'isCod' => false];
-        }
-        if ($config->dpdpickupEnabled && $config->dpdpickupCarrier) {
-            $map[(int) $config->dpdpickupCarrier] = ['serviceCode' => 'DPD PICKUP', 'type' => 'dpdpickup', 'isCod' => false];
-        }
-
-        return $map;
+        return Globkuriermodule\Pickup\PickupCarriers::getCarrierMap($config);
     }
 
     /**
-     * @param array $info Service info (serviceCode, type, isCod)
+     * @param array $info GK carrier binding (carrierName, serviceCode, type, cod)
      * @param int $carrierId Carrier instance ID
      * @param int $cartId Cart ID
      * @param Config $config Module config
@@ -799,10 +843,11 @@ class Globkuriermodule extends Module
     public function renderPickupWidget(array $info, int $carrierId, int $cartId, Config $config, Address $address, ?array $savedPickup, bool $hiddenMode)
     {
         $this->smarty->assign([
+            'gk_carrier_name' => $info['carrierName'],
             'gk_service_code' => $info['serviceCode'],
             'gk_carrier_type' => $info['type'],
             'gk_carrier_id' => $carrierId,
-            'gk_is_cod' => $info['isCod'] ? 'true' : 'false',
+            'gk_is_cod' => $info['cod'] ? 'true' : 'false',
             'gk_hidden_mode' => $hiddenMode,
             'cart_id' => $cartId,
             'rest_endpoint' => $this->context->link->getModuleLink($this->name, 'restinterface', [], true),
@@ -811,7 +856,6 @@ class Globkuriermodule extends Module
             'city' => $address->city,
             'postcode' => $address->postcode,
             'country_iso' => Country::getIsoById($address->id_country) ?: 'PL',
-            'countries_map_json' => json_encode($this->getGkCountriesMap($config)) ?: '{}',
             'saved_pickup_type' => $savedPickup ? $savedPickup['type'] : null,
             'saved_pickup_code' => $savedPickup ? $savedPickup['code'] : null,
         ]);
@@ -830,7 +874,9 @@ class Globkuriermodule extends Module
     }
 
     /**
-     * Updates the InPost carrier id
+     * Keeps the old fixed-carrier settings pointing at the edited carrier (PS creates a new
+     * id_carrier on every save). Only matters before the 3.7.0 upgrade: pickupCarriers rows
+     * are keyed by id_reference, which doesn't change.
      *
      * @param $params - carrier parameters
      *
@@ -853,203 +899,27 @@ class Globkuriermodule extends Module
 
     public function hookDisplayHeader($params)
     {
-        $config = new Config();
-        $code = trim($this->context->controller->php_self);
-        if ($code != 'order' && $code != 'order-opc') {
+        $code = trim((string) $this->context->controller->php_self);
+        if ($code !== 'order' && $code !== 'order-opc') {
             return;
         }
 
-        // Media::addJsDef() renders before registered/addJS'd script files,
-        // so inpost-front(-17).js can read window.gkApiBaseUrl at load time.
-        $frontGkApiEnv = isset($config->gkApiEnv) ? (int) $config->gkApiEnv : 1;
-        $frontApi = new Globkuriermodule\Common\GlobkurierApi($config->login, $config->password, $config->apiKey, $frontGkApiEnv);
-        Media::addJsDef(['gkApiBaseUrl' => $frontApi->getBaseApiUrl()]);
-        if (version_compare(_PS_VERSION_, '8.0.0', '>=') === true) {
-            // PrestaShop 8.x and 9.x - use modern asset management
-            $this->context->controller->registerStylesheet(
-                'module-' . $this->name . '-style',
-                'modules/' . $this->name . '/views/css/front.css',
-                [
-                    'media' => 'all',
-                    'priority' => 200,
-                ]
-            );
-            $this->context->controller->registerStylesheet(
-                'module-' . $this->name . '-select2-style',
-                'https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css',
-                [
-                    'server' => 'remote',
-                    'media' => 'all',
-                    'priority' => 200,
-                ]
-            );
-
-            // Load Leaflet Maps CSS - high priority to load before other styles
-            $this->context->controller->registerStylesheet(
-                'module-' . $this->name . '-leaflet-style',
-                'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
-                [
-                    'server' => 'remote',
-                    'media' => 'all',
-                    'priority' => 150,
-                ]
-            );
-
-            $this->context->controller->registerStylesheet(
-                'module-' . $this->name . '-MarkerCluster',
-                'https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css',
-                [
-                    'server' => 'remote',
-                    'media' => 'all',
-                    'priority' => 150,
-                ]
-            );
-
-            $this->context->controller->registerStylesheet(
-                'module-' . $this->name . '-MarkerCluster-default',
-                'https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css',
-                [
-                    'server' => 'remote',
-                    'media' => 'all',
-                    'priority' => 150,
-                ]
-            );
-
-            // Load Leaflet Maps JavaScript
-            $this->context->controller->registerJavascript(
-                'leaflet-maps-js',
-                'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
-                [
-                    'server' => 'remote',
-                    'position' => 'bottom',
-                    'priority' => 180,
-                ]
-            );
-            $this->context->controller->registerJavascript(
-                'leaflet-markercluster-js',
-                'https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js',
-                [
-                    'server' => 'remote',
-                    'position' => 'bottom',
-                    'priority' => 185,
-                ]
-            );
-
-            // Load Select2 JavaScript
-            $this->context->controller->registerJavascript(
-                'select-select2',
-                'https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js',
-                [
-                    'server' => 'remote',
-                    'position' => 'bottom',
-                    'priority' => 200,
-                    'attribute' => 'defer',
-                ]
-            );
-
-            // Load main module JavaScript
-            $this->context->controller->registerJavascript(
-                'modules-globkuriermodule',
-                'modules/' . $this->name . '/views/js/inpost-front-17.js',
-                [
-                    'position' => 'bottom',
-                    'priority' => 250,
-                ]
-            );
-        } elseif (version_compare(_PS_VERSION_, '1.7.0', '>=') === true) {
-            // PrestaShop 1.7.x
-            $this->context->controller->registerStylesheet(
-                'module-' . $this->name . '-style',
-                'modules/' . $this->name . '/views/css/front.css',
-                [
-                    'media' => 'all',
-                    'priority' => 200,
-                ]
-            );
-            $this->context->controller->registerStylesheet(
-                'module-' . $this->name . '-select2-style',
-                'https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css',
-                [
-                    'server' => 'remote',
-                    'media' => 'all',
-                    'priority' => 200,
-                ]
-            );
-
-            // Load Leaflet Maps CSS - high priority to load before other styles
-            $this->context->controller->registerStylesheet(
-                'module-' . $this->name . '-leaflet-style',
-                'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
-                [
-                    'server' => 'remote',
-                    'media' => 'all',
-                    'priority' => 150,
-                ]
-            );
-
-            $this->context->controller->registerStylesheet(
-                'module-' . $this->name . '-MarkerCluster',
-                'https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css',
-                [
-                    'server' => 'remote',
-                    'media' => 'all',
-                    'priority' => 150,
-                ]
-            );
-
-            $this->context->controller->registerStylesheet(
-                'module-' . $this->name . '-MarkerCluster-default',
-                'https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css',
-                [
-                    'server' => 'remote',
-                    'media' => 'all',
-                    'priority' => 150,
-                ]
-            );
-
-            // Load Leaflet Maps JavaScript
-            $this->context->controller->registerJavascript(
-                'leaflet-maps-js',
-                'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
-                [
-                    'server' => 'remote',
-                    'position' => 'bottom',
-                    'priority' => 180,
-                ]
-            );
-
-            $this->context->controller->registerJavascript(
-                'leaflet-markercluster-js',
-                'https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js',
-                [
-                    'server' => 'remote',
-                    'position' => 'bottom',
-                    'priority' => 185,
-                ]
-            );
-
-            $this->context->controller->registerJavascript(
-                'select-select2',
-                'https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js',
-                [
-                    'server' => 'remote',
-                    'position' => 'bottom',
-                    'priority' => 200,
-                    'attribute' => 'defer',
-                ]
-            );
-            $this->context->controller->registerJavascript(
-                'modules-globkuriermodule',
-                'modules/' . $this->name . '/views/js/inpost-front-17.js',
-                [
-                    'position' => 'bottom',
-                    'priority' => 250,
-                ]
-            );
-        } else {
-            $this->context->controller->addCSS($this->_path . 'views/css/front.css', 'all');
-            $this->context->controller->addJS($this->_path . 'views/js/inpost-front.js');
-        }
+        // Same asset API on PrestaShop 1.7.7+, 8 and 9. Leaflet is no longer loaded here:
+        // the checkout lists the nearest points first and inpost-front-17.js loads the map
+        // library only when the customer opens the map.
+        // 'version' (PS 8.1+) is appended to the file URL, so a module update changes the
+        // combined CCC file name and the browser cache key; without it CCC kept serving the
+        // previous module's script. PS 1.7 ignores it - there the upgrade clears the CCC cache.
+        $this->context->controller->registerStylesheet(
+            'module-' . $this->name . '-style',
+            'modules/' . $this->name . '/views/css/front.css',
+            ['media' => 'all', 'priority' => 200, 'version' => $this->version]
+        );
+        $this->context->controller->registerJavascript(
+            'modules-globkuriermodule',
+            'modules/' . $this->name . '/views/js/inpost-front-17.js',
+            ['position' => 'bottom', 'priority' => 250, 'version' => $this->version]
+        );
     }
 
     public function hookDisplayBackOfficeHeader($params)
@@ -1160,7 +1030,7 @@ class Globkuriermodule extends Module
      *
      * @return array e.g. ['PL' => 1, 'DE' => 23, ...]
      */
-    private function getGkCountriesMap(Config $config)
+    public function getGkCountriesMap(Config $config)
     {
         $cacheFile = _PS_MODULE_DIR_ . 'globkuriermodule/countries_map.json';
         $ttl = 7 * 24 * 3600;

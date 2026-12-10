@@ -272,3 +272,117 @@
         opacity: 0;
     }
 }
+/* Pickup point list: nearest points first, map on demand */
+.gk-pickup-widget {
+    padding: 12px 0;
+}
+.gk-pickup-widget .gk-pickup-heading {
+    margin: 0 0 8px;
+    font-weight: 600;
+}
+.gk-pickup-widget .gk-pickup-list {
+    list-style: none;
+    margin: 0 0 12px;
+    padding: 0;
+}
+.gk-pickup-widget .gk-pickup-item + .gk-pickup-item {
+    margin-top: 6px;
+}
+.gk-pickup-widget .gk-pickup-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: 100%;
+    margin: 0;
+    padding: 10px 12px;
+    border: 1px solid #d6dbe1;
+    border-radius: 6px;
+    background: #fff;
+    cursor: pointer;
+    font-weight: normal;
+    transition: border-color .15s ease, box-shadow .15s ease;
+}
+.gk-pickup-widget .gk-pickup-card:hover {
+    border-color: #9aa7b4;
+}
+.gk-pickup-widget .gk-pickup-item.is-selected .gk-pickup-card {
+    border-color: #2fb5d2;
+    box-shadow: 0 0 0 1px #2fb5d2;
+}
+.gk-pickup-widget .gk-pickup-radio {
+    flex: 0 0 auto;
+    margin: 3px 0 0;
+}
+.gk-pickup-widget .gk-pickup-card-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.gk-pickup-widget .gk-pickup-card-name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.gk-pickup-widget .gk-pickup-card-address {
+    color: #6c757d;
+    font-size: .9em;
+    overflow-wrap: anywhere;
+}
+.gk-pickup-widget .gk-pickup-card-distance {
+    flex: 0 0 auto;
+    color: #6c757d;
+    font-size: .9em;
+    white-space: nowrap;
+}
+.gk-pickup-widget .gk-pickup-empty {
+    margin: 0 0 12px;
+    color: #a94442;
+}
+.gk-pickup-widget .gk-pickup-search {
+    margin: 0 0 6px;
+}
+.gk-pickup-widget .gk-pickup-search .search-button {
+    white-space: nowrap;
+}
+.gk-pickup-widget .gk-pickup-more {
+    padding-left: 0;
+}
+.gk-pickup-widget .gk-pickup-loader .lds-ripple {
+    display: block;
+    margin: 0 auto;
+}
+.gk-pickup-widget .gk-map-container {
+    width: 100%;
+    height: 380px;
+    margin-top: 8px;
+}
+.gk-pickup-widget .gk-map-error {
+    padding: 20px;
+    text-align: center;
+    color: #a94442;
+}
+.gk-pickup-widget .gk-map-marker span {
+    display: block;
+    width: 24px;
+    height: 24px;
+    border: 2px solid #fff;
+    border-radius: 50% 50% 50% 0;
+    background: #2b6cb0;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .4);
+    transform: rotate(-45deg);
+}
+.gk-pickup-widget .gk-map-marker.is-selected span {
+    background: #2f9e44;
+}
+.gk-pickup-widget .marker-info-hours {
+    font-size: .85em;
+    color: #6c757d;
+}
+.gk-pickup-widget.gk-field-error .gk-pickup-list,
+.gk-pickup-widget.gk-field-error .gk-pickup-search {
+    animation: gk-shake .3s;
+}
+@keyframes gk-shake {
+    25% { transform: translateX(-4px); }
+    75% { transform: translateX(4px); }
+}

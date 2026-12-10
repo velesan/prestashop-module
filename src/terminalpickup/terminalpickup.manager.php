@@ -127,13 +127,27 @@ class TerminalPickupManager
         return (bool) $this->setPickup($cartId, 'globbox', $code);
     }
 
-    public function setPickup($cartId, $service, $code)
+    /**
+     * Adds / updates the cart's pickup point
+     *
+     * @param int $cartId - the cart id
+     * @param string $service - pickup type: carrierName|serviceCode, or an old fixed-carrier key
+     * @param string $code - the point id
+     * @param string|null $source - where the customer picked it: list, search or map
+     *
+     * @return bool - true on successful creation/update
+     */
+    public function setPickup($cartId, $service, $code, $source = null)
     {
         $pickup = $this->getByCartId($cartId);
         $data = [
             'type' => pSQL($service),
             'code' => pSQL($code),
         ];
+        // Until the 3.7.0 upgrade adds the column, the point is saved without it
+        if ($source !== null && self::hasSourceColumn()) {
+            $data['source'] = pSQL($source);
+        }
         $r = false;
         if ($pickup != null) {
             $r = \Db::getInstance()->update('gk_terminal_pickup', $data, 'cart_id = ' . (int) $cartId);
@@ -143,6 +157,24 @@ class TerminalPickupManager
         }
 
         return $r ? true : false;
+    }
+
+    /**
+     * Whether gk_terminal_pickup already has the `source` column (added by the 3.7.0 upgrade).
+     * Checked once per request.
+     *
+     * @return bool
+     */
+    private static function hasSourceColumn()
+    {
+        static $hasColumn = null;
+        if ($hasColumn === null) {
+            $hasColumn = (bool) \Db::getInstance()->executeS(
+                'SHOW COLUMNS FROM `' . _DB_PREFIX_ . 'gk_terminal_pickup` LIKE \'source\''
+            );
+        }
+
+        return $hasColumn;
     }
 
     /**

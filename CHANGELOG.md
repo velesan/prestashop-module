@@ -1,3 +1,15 @@
+## [3.7.0] - unreleased
++ Pickup points for any GlobKurier carrier in any country, Packeta included: a PrestaShop carrier is bound to a GlobKurier carrier and service code on the config page, replacing the fixed list of 6 carriers (existing settings migrated)
++ Checkout lists the 5 pickup points nearest to the delivery address, with distance; search by town, street or point code; the map shows the points found
++ Pickup points fetched through the shop's server with the shop's GlobKurier account (cached), instead of from the customer's browser
++ Map library loaded only when the customer opens the map
++ Shipment form: the receiver and sending point picker lists the 5 points nearest to the address, with distance; search as you type by post code, town, street or point code; the map shows the points found
++ Shipment form: a cross-border sending point is chosen from a list of GlobKurier hubs
++ Shipment form: receiver point picker for every point carrier, Packeta included; the point picked in the cart is preselected
++ Fixed: Irish Eircodes with a space found points across the whole city instead of the nearest
++ Local pickup point files (PACZKOMAT.json, PACZKA_W_RUCHU.json) and the "Update pickup points cache" button removed: points are always fetched live from GlobKurier (old files deleted on upgrade)
++ Requires PrestaShop 1.7.7 or newer (PrestaShop 1.6 checkout widget removed)
+
 ## [3.6.1] - 2026-11-23
 + Fixed: config page unstyled on PrestaShop 1.7 since 3.4.0 (back office stylesheet not loaded)
 + Fixed: saving the config did nothing when a required field in another tab was empty; the form now opens that tab

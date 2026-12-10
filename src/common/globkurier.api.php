@@ -52,7 +52,6 @@ class GlobkurierApi
     private $token;
 
     /** @var string */
-    private $pathForCachedPointsCalledFromAdmin;
 
     public function __construct($login = null, $password = null, $apiKey = null, $env = 1)
     {
@@ -60,7 +59,6 @@ class GlobkurierApi
         $this->password = $password;
         $this->apiKey = $apiKey;
         $this->baseApiUrl = ((int) $env === 0) ? self::API_BASE_TEST : self::API_BASE_PROD;
-        $this->pathForCachedPointsCalledFromAdmin = _PS_MODULE_DIR_ . 'globkuriermodule/';
     }
 
     public function getBaseApiUrl()
@@ -148,39 +146,6 @@ class GlobkurierApi
         }
 
         return $r['url'];
-    }
-
-    /**
-     * Fetches the list of terminals for InPost
-     *
-     * @return true
-     */
-    public function cacheInPostPoints()
-    {
-        $url = $this->baseApiUrl . 'points?productId=418';
-        $r = $this->sendJSONRequest($url);
-        $terminals = [];
-        if (!empty($r)) {
-            $terminals = $r;
-        }
-        file_put_contents($this->pathForCachedPointsCalledFromAdmin . 'PACZKOMAT.json', json_encode($terminals));
-
-        return true;
-    }
-
-    /**
-     * Fetches the list of terminals for Paczka w Ruchu
-     *
-     * @return true
-     */
-    public function cachePaczkaWRuchuPoints()
-    {
-        $url = $this->baseApiUrl . 'points?productId=1551';
-        $r = $this->sendJSONRequest($url);
-        $terminals = $r ? $r : [];
-        file_put_contents($this->pathForCachedPointsCalledFromAdmin . 'PACZKA_W_RUCHU.json', json_encode($terminals));
-
-        return true;
     }
 
     /**
@@ -349,6 +314,21 @@ class GlobkurierApi
     }
 
     /**
+     * Reuses a token obtained earlier (GK tokens are valid for 24 h), so request()
+     * doesn't log in again on every call. request() still logs in again on 401/403.
+     *
+     * @param string|null $token
+     *
+     * @return $this
+     */
+    public function setToken($token)
+    {
+        $this->token = $token ?: null;
+
+        return $this;
+    }
+
+    /**
      * Fetches the list of shipment templates from the GlobKurier API.
      * GET /v1/order/productTemplate
      *
@@ -498,13 +478,33 @@ class GlobkurierApi
         return $response;
     }
 
+    /**
+     * Same as request(), without logging in: for public endpoints (points, carriers,
+     * countries) when the account's credentials are missing or rejected. GK then applies
+     * its guest rate limit (per IP).
+     *
+     * @return array ['code' => int, 'body' => string, 'json' => mixed, 'contentType' => string]
+     *
+     * @throws \Exception when the request cannot be sent
+     */
+    public function requestAsGuest(string $method, string $path, array $query = [], string $lang = 'pl'): array
+    {
+        $token = $this->token;
+        $this->token = null;
+        try {
+            return $this->sendRawRequest($method, $path, $query, null, $lang);
+        } finally {
+            $this->token = $token;
+        }
+    }
+
     private function sendRawRequest($method, $path, array $query, $body, $lang)
     {
         $url = $this->baseApiUrl . $path . ($query ? ('?' . http_build_query($query)) : '');
-        $headers = [
-            'x-auth-token: ' . $this->token,
-            'accept-language: ' . ($lang === 'pl' ? 'pl' : 'en'),
-        ];
+        $headers = ['accept-language: ' . ($lang === 'pl' ? 'pl' : 'en')];
+        if ($this->token) {
+            $headers[] = 'x-auth-token: ' . $this->token;
+        }
 
         $curl = curl_init($url);
         curl_setopt($curl, CURLOPT_RETURNTRANSFER, 1);

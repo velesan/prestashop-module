@@ -361,6 +361,13 @@
                                 <button class="btn btn-primary btn-gk-primary btn-xs open-terminal-picker" data-target="fedexReceiverPoint">{l s='Choose/Change' mod='globkuriermodule'}</button>
                             </div></div>
                         </div>
+                        <div class="form-group row receiverAddressPointId receiverAddressPointIdgeneric" style="display:none;">
+                            <label class="col-sm-4 col-form-label"><span id="genericReceiverCarrier"></span><br/>{l s='pickup point' mod='globkuriermodule'}</label>
+                            <div class="col-sm-8"><div class="well" style="padding:6px;">
+                                <span id="genericReceiverLabel"></span>
+                                <button class="btn btn-primary btn-gk-primary btn-xs open-terminal-picker" data-target="genericReceiverPoint">{l s='Choose/Change' mod='globkuriermodule'}</button>
+                            </div></div>
+                        </div>
                         <div class="form-group row receiverAddressPointId receiverAddressPointIddpd" style="display:none;">
                             <label class="col-sm-4 col-form-label">{l s='DPD Pickup' mod='globkuriermodule'}<br/>{l s='pickup point' mod='globkuriermodule'}</label>
                             <div class="col-sm-8"><div class="well" style="padding:6px;">
@@ -559,30 +566,45 @@
     </div>
 
 
-    <div class="modal fade" id="terminalPickerModal" tabindex="-1" role="dialog">
-      <div class="modal-dialog">
+    <div class="modal fade" id="terminalPickerModal" tabindex="-1" role="dialog"
+         data-i18n-nearest="{l s='Points nearest to the address' mod='globkuriermodule'}"
+         data-i18n-results="{l s='Search results' mod='globkuriermodule'}"
+         data-i18n-select="{l s='Select' mod='globkuriermodule'}"
+         data-i18n-choose="{l s='-- choose a sending point --' mod='globkuriermodule'}"
+         data-i18n-loading="{l s='Loading...' mod='globkuriermodule'}"
+         data-i18n-show-map="{l s='Show more on the map' mod='globkuriermodule'}"
+         data-i18n-hide-map="{l s='Hide the map' mod='globkuriermodule'}"
+         data-i18n-map-error="{l s='The map could not be loaded. Use the search instead.' mod='globkuriermodule'}"
+         data-i18n-error="{l s='Pickup points could not be loaded. Try again in a moment.' mod='globkuriermodule'}"
+         data-i18n-no-points="{l s='No pickup points found nearby. Search by town, street or point code.' mod='globkuriermodule'}"
+         data-i18n-no-crossborder="{l s='No sending points available for this service.' mod='globkuriermodule'}">
+      <div class="modal-dialog modal-lg">
         <div class="modal-content">
           <div class="modal-header">
             <h4 class="modal-title">{l s='Find a point' mod='globkuriermodule'}</h4>
           </div>
-          <div class="modal-body form-horizontal">
-            <div class="form-group">
-              <label class="col-lg-4 control-label">{l s='City, postcode' mod='globkuriermodule'}</label>
-              <div class="col-lg-6"><input type="text" id="terminalQuery" class="form-control" placeholder="e.g. Berlin, 12587"></div>
-              <div class="col-lg-2"><button class="btn btn-primary btn-gk-primary" id="terminalSearchBtn">{l s='Search' mod='globkuriermodule'}</button></div>
-            </div>
-            <div class="form-group">
-              <label class="col-lg-4 control-label">{l s='Point' mod='globkuriermodule'}</label>
-              <div class="col-lg-6">
-                <select id="terminalSelect" class="form-control"></select>
-                <span id="terminalHint" style="display:none;">{l s='Use the search above to find a point' mod='globkuriermodule'}</span>
-                <div id="terminalErrorBox" class="alert alert-warning" style="display:none; margin-top:10px;"></div>
+          <div class="modal-body gk-point-picker">
+            <div id="terminalNearestPicker">
+              <div class="input-group gk-pp-search">
+                <input type="text" id="terminalQuery" class="form-control" autocomplete="off" placeholder="{l s='Post code, town, street or point code' mod='globkuriermodule'}">
+                <span class="input-group-btn"><button type="button" class="btn btn-primary btn-gk-primary" id="terminalSearchBtn">{l s='Search' mod='globkuriermodule'}</button></span>
               </div>
+              <p class="gk-pp-heading" id="terminalHeading">{l s='Points nearest to the address' mod='globkuriermodule'}</p>
+              <p class="gk-pp-loader" id="terminalLoader" style="display:none;"><i class="icon-refresh icon-spin"></i> {l s='Loading...' mod='globkuriermodule'}</p>
+              <ul class="gk-pp-list" id="terminalList"></ul>
+              <button type="button" class="btn btn-link gk-pp-more" id="terminalMapToggle" aria-expanded="false">{l s='Show more on the map' mod='globkuriermodule'}</button>
+              <div class="gk-pp-map" id="terminalMap" style="display:none;"></div>
             </div>
+            <div id="terminalCrossborder" style="display:none;">
+              <label for="terminalCrossborderSelect">{l s='Cross-border sending point' mod='globkuriermodule'}</label>
+              <select id="terminalCrossborderSelect" class="form-control"></select>
+            </div>
+            <p class="gk-pp-empty" id="terminalHint" style="display:none;"></p>
+            <div id="terminalErrorBox" class="alert alert-warning" style="display:none; margin-top:10px;"></div>
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-default" data-dismiss="modal">{l s='Cancel' mod='globkuriermodule'}</button>
-            <button type="button" class="btn btn-primary btn-gk-primary" id="terminalSaveBtn" data-dismiss="modal">{l s='Save' mod='globkuriermodule'}</button>
+            <button type="button" class="btn btn-primary btn-gk-primary" id="terminalSaveBtn" data-dismiss="modal" disabled>{l s='Save' mod='globkuriermodule'}</button>
           </div>
         </div>
       </div>

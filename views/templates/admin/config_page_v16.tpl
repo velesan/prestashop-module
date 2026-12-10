@@ -155,7 +155,7 @@
                             <p style="color:#6c7a8d; margin:0 0 22px; font-size:13px;">{l s='Enter your globkurier.pl credentials to use the module.' mod='globkuriermodule'}</p>
                             <div class="form-group">
                                 <label class="control-label" style="font-weight:600; margin-bottom:4px;">{l s='Email / Login' mod='globkuriermodule'}</label>
-                                <input type="email" class="form-control" name="config_login" value="{$config->login|escape:'htmlall':'UTF-8'}" placeholder="twoj@email.pl" autocomplete="email" />
+                                <input type="email" class="form-control" name="config_login" value="{if $gk_login_attempt}{$gk_login_attempt|escape:'htmlall':'UTF-8'}{else}{$config->login|escape:'htmlall':'UTF-8'}{/if}" placeholder="twoj@email.pl" autocomplete="email" />
                             </div>
                             <div class="form-group">
                                 <label class="control-label" style="font-weight:600; margin-bottom:4px;">{l s='Password' mod='globkuriermodule'}</label>
@@ -300,146 +300,44 @@
                                 <div>
                                     <h4 class="text-muted" style="margin:0 0 18px; font-size:13px; text-transform:uppercase; letter-spacing:.05em;">{l s='Pickup point operators' mod='globkuriermodule'}</h4>
 
-                                    <div class="gk-operator-header">
-                                        <span class="gk-operator-label"></span>
-                                        <span class="gk-operator-col-head gk-operator-active">{l s='Active' mod='globkuriermodule'}</span>
-                                        <span class="gk-operator-col-head gk-operator-select">{l s='PrestaShop carrier' mod='globkuriermodule'}</span>
-                                        <span class="gk-operator-col-head gk-operator-point">{l s='Default pickup point' mod='globkuriermodule'}</span>
-                                    </div>
+                                    <p class="help-block" style="margin:0 0 14px;">{l s='Bind a PrestaShop carrier to a GlobKurier carrier and service. At checkout the customer gets the 5 pickup points nearest to the delivery address, in any country, and can open the map for more.' mod='globkuriermodule'}</p>
 
-                                    {* InPost *}
-                                    <div class="gk-operator-row">
-                                        <span class="gk-operator-label">InPost Paczkomat</span>
-                                        <div class="gk-operator-active">
-                                        <span class="switch prestashop-switch">
-                                            <input name="config_inPostEnabled" id="inPostEnabled_on" value="1" {if $config->inPostEnabled == 1}checked="checked"{/if} type="radio">
-                                            <label for="inPostEnabled_on" class="radioCheck"><i class="color_success"></i> {l s='Yes' mod='globkuriermodule'}</label>
-                                            <input name="config_inPostEnabled" id="inPostEnabled_off" value="0" {if $config->inPostEnabled == 0}checked="checked"{/if} type="radio">
-                                            <label for="inPostEnabled_off" class="radioCheck"><i class="color_danger"></i> {l s='No' mod='globkuriermodule'}</label>
-                                            <a class="slide-button btn"></a>
-                                        </span>
-                                        </div>
-                                        <div class="gk-operator-select">
-                                            <select class="form-control" name="config_inPostCarrier">
-                                                <option value="0">-- {l s='None' mod='globkuriermodule'} --</option>
-                                                {foreach from=$carriers item=carrier}
-                                                <option value="{$carrier['id_carrier']|escape:'htmlall':'UTF-8'}" {if $config->inPostCarrier|intval == $carrier['id_carrier']|intval}selected="selected"{/if}>{$carrier['name']|escape:'htmlall':'UTF-8'}</option>
-                                                {/foreach}
-                                            </select>
-                                        </div>
-                                        <div class="gk-operator-point">
+                                    <div class="gk-pickup-carriers-header">
+                                        <span>{l s='PrestaShop carrier' mod='globkuriermodule'}</span>
+                                        <span>{l s='GlobKurier carrier' mod='globkuriermodule'}</span>
+                                        <span>{l s='Service code' mod='globkuriermodule'}</span>
+                                        <span>{l s='COD points only' mod='globkuriermodule'}</span>
+                                        <span></span>
+                                    </div>
+                                    <div id="gk-pickup-carriers"
+                                         data-i18n-none="-- {l s='None' mod='globkuriermodule'} --"
+                                         data-i18n-any-service="{l s='(no service code)' mod='globkuriermodule'}"
+                                         data-i18n-remove="{l s='Remove' mod='globkuriermodule'}"
+                                         data-i18n-inactive="{l s='inactive' mod='globkuriermodule'}"></div>
+                                    <p id="gk-pickup-carriers-empty" class="text-muted" style="display:none;">{l s='No pickup point carriers configured.' mod='globkuriermodule'}</p>
+                                    <button type="button" id="gk-pickup-carrier-add" class="btn btn-default btn-sm">
+                                        <i class="icon-plus"></i> {l s='Add pickup point carrier' mod='globkuriermodule'}
+                                    </button>
+                                    <input type="hidden" name="config_pickupCarriers" id="config_pickupCarriers" value="" />
+
+                                    <h4 class="text-muted" style="margin:24px 0 12px; font-size:13px; text-transform:uppercase; letter-spacing:.05em;">{l s='Default sender points' mod='globkuriermodule'}</h4>
+                                    <div class="gk-sender-points">
+                                        <label>InPost Paczkomat
                                             <input type="text" class="form-control" name="config_defaultInPostPoint" value="{$config->defaultInPostPoint|escape:'htmlall':'UTF-8'}" placeholder="{l s='Default sender point code' mod='globkuriermodule'}" />
-                                        </div>
-                                    </div>
-
-                                    {* InPost COD *}
-                                    <div class="gk-operator-row">
-                                        <span class="gk-operator-label">InPost Kurier COD</span>
-                                        <div class="gk-operator-active">
-                                        <span class="switch prestashop-switch">
-                                            <input name="config_inPostCODEnabled" id="inPostCODEnabled_on" value="1" {if $config->inPostCODEnabled == 1}checked="checked"{/if} type="radio">
-                                            <label for="inPostCODEnabled_on" class="radioCheck"><i class="color_success"></i> {l s='Yes' mod='globkuriermodule'}</label>
-                                            <input name="config_inPostCODEnabled" id="inPostCODEnabled_off" value="0" {if $config->inPostCODEnabled == 0}checked="checked"{/if} type="radio">
-                                            <label for="inPostCODEnabled_off" class="radioCheck"><i class="color_danger"></i> {l s='No' mod='globkuriermodule'}</label>
-                                            <a class="slide-button btn"></a>
-                                        </span>
-                                        </div>
-                                        <div class="gk-operator-select">
-                                            <select class="form-control" name="config_inPostCODCarrier">
-                                                <option value="0">-- {l s='None' mod='globkuriermodule'} --</option>
-                                                {foreach from=$carriers item=carrier}
-                                                <option value="{$carrier['id_carrier']|escape:'htmlall':'UTF-8'}" {if $config->inPostCODCarrier|intval == $carrier['id_carrier']|intval}selected="selected"{/if}>{$carrier['name']|escape:'htmlall':'UTF-8'}</option>
-                                                {/foreach}
-                                            </select>
-                                        </div>
-                                        <div class="gk-operator-point">
+                                        </label>
+                                        <label>InPost Kurier COD
                                             <input type="text" class="form-control" name="config_defaultInPostCODPoint" value="{$config->defaultInPostCODPoint|escape:'htmlall':'UTF-8'}" placeholder="{l s='Default sender point code' mod='globkuriermodule'}" />
-                                        </div>
-                                    </div>
-
-                                    {* PaczkaRUCH *}
-                                    <div class="gk-operator-row">
-                                        <span class="gk-operator-label">PaczkaRUCH</span>
-                                        <div class="gk-operator-active">
-                                        <span class="switch prestashop-switch">
-                                            <input name="config_paczkaRuchEnabled" id="paczkaRuchEnabled_on" value="1" {if $config->paczkaRuchEnabled == 1}checked="checked"{/if} type="radio">
-                                            <label for="paczkaRuchEnabled_on" class="radioCheck"><i class="color_success"></i> {l s='Yes' mod='globkuriermodule'}</label>
-                                            <input name="config_paczkaRuchEnabled" id="paczkaRuchEnabled_off" value="0" {if $config->paczkaRuchEnabled == 0}checked="checked"{/if} type="radio">
-                                            <label for="paczkaRuchEnabled_off" class="radioCheck"><i class="color_danger"></i> {l s='No' mod='globkuriermodule'}</label>
-                                            <a class="slide-button btn"></a>
-                                        </span>
-                                        </div>
-                                        <div class="gk-operator-select">
-                                            <select class="form-control" name="config_paczkaRuchCarrier">
-                                                <option value="0">-- {l s='None' mod='globkuriermodule'} --</option>
-                                                {foreach from=$carriers item=carrier}
-                                                <option value="{$carrier['id_carrier']|escape:'htmlall':'UTF-8'}" {if $config->paczkaRuchCarrier|intval == $carrier['id_carrier']|intval}selected="selected"{/if}>{$carrier['name']|escape:'htmlall':'UTF-8'}</option>
-                                                {/foreach}
-                                            </select>
-                                        </div>
-                                        <div class="gk-operator-point">
+                                        </label>
+                                        <label>ORLEN Paczka
                                             <input type="text" class="form-control" name="config_defaultPaczkaRuchPoint" value="{$config->defaultPaczkaRuchPoint|escape:'htmlall':'UTF-8'}" placeholder="{l s='Default sender point code' mod='globkuriermodule'}" />
-                                        </div>
-                                    </div>
-
-                                    {* Pocztex 48 OWP *}
-                                    <div class="gk-operator-row">
-                                        <span class="gk-operator-label">Pocztex Kurier48 OWP</span>
-                                        <div class="gk-operator-active">
-                                        <span class="switch prestashop-switch">
-                                            <input name="config_pocztex48owpEnabled" id="pocztex48owpEnabled_on" value="1" {if $config->pocztex48owpEnabled == 1}checked="checked"{/if} type="radio">
-                                            <label for="pocztex48owpEnabled_on" class="radioCheck"><i class="color_success"></i> {l s='Yes' mod='globkuriermodule'}</label>
-                                            <input name="config_pocztex48owpEnabled" id="pocztex48owpEnabled_off" value="0" {if $config->pocztex48owpEnabled == 0}checked="checked"{/if} type="radio">
-                                            <label for="pocztex48owpEnabled_off" class="radioCheck"><i class="color_danger"></i> {l s='No' mod='globkuriermodule'}</label>
-                                            <a class="slide-button btn"></a>
-                                        </span>
-                                        </div>
-                                        <div class="gk-operator-select">
-                                            <select class="form-control" name="config_pocztex48owpCarrier">
-                                                <option value="0">-- {l s='None' mod='globkuriermodule'} --</option>
-                                                {foreach from=$carriers item=carrier}
-                                                <option value="{$carrier['id_carrier']|escape:'htmlall':'UTF-8'}" {if $config->pocztex48owpCarrier|intval == $carrier['id_carrier']|intval}selected="selected"{/if}>{$carrier['name']|escape:'htmlall':'UTF-8'}</option>
-                                                {/foreach}
-                                            </select>
-                                        </div>
-                                        <div class="gk-operator-point">
+                                        </label>
+                                        <label>Pocztex Kurier48 OWP
                                             <input type="text" class="form-control" name="config_defaultPocztex48owpPoint" value="{$config->defaultPocztex48owpPoint|escape:'htmlall':'UTF-8'}" placeholder="{l s='Default sender point code' mod='globkuriermodule'}" />
-                                        </div>
-                                    </div>
-
-                                    {* DPD Pickup *}
-                                    <div class="gk-operator-row">
-                                        <span class="gk-operator-label">DPD Pickup</span>
-                                        <div class="gk-operator-active">
-                                        <span class="switch prestashop-switch">
-                                            <input name="config_dpdpickupEnabled" id="dpdpickupEnabled_on" value="1" {if $config->dpdpickupEnabled == 1}checked="checked"{/if} type="radio">
-                                            <label for="dpdpickupEnabled_on" class="radioCheck"><i class="color_success"></i> {l s='Yes' mod='globkuriermodule'}</label>
-                                            <input name="config_dpdpickupEnabled" id="dpdpickupEnabled_off" value="0" {if $config->dpdpickupEnabled == 0}checked="checked"{/if} type="radio">
-                                            <label for="dpdpickupEnabled_off" class="radioCheck"><i class="color_danger"></i> {l s='No' mod='globkuriermodule'}</label>
-                                            <a class="slide-button btn"></a>
-                                        </span>
-                                        </div>
-                                        <div class="gk-operator-select">
-                                            <select class="form-control" name="config_dpdpickupCarrier">
-                                                <option value="0">-- {l s='None' mod='globkuriermodule'} --</option>
-                                                {foreach from=$carriers item=carrier}
-                                                <option value="{$carrier['id_carrier']|escape:'htmlall':'UTF-8'}" {if $config->dpdpickupCarrier|intval == $carrier['id_carrier']|intval}selected="selected"{/if}>{$carrier['name']|escape:'htmlall':'UTF-8'}</option>
-                                                {/foreach}
-                                            </select>
-                                        </div>
-                                        <div class="gk-operator-point">
+                                        </label>
+                                        <label>DPD Pickup
                                             <input type="text" class="form-control" name="config_defaultDpdpickupPoint" value="{$config->defaultDpdpickupPoint|escape:'htmlall':'UTF-8'}" placeholder="{l s='Default sender point code' mod='globkuriermodule'}" />
-                                        </div>
+                                        </label>
                                     </div>
-
-                                    {if $gkIsAuthenticated}
-                                    <div style="margin-top:16px; padding-top:14px; border-top:1px solid #edf2f7;">
-                                        <button type="button" id="updateCacheBtn" class="btn btn-default btn-sm" data-url="{$getCachePointsLink|escape:'html':'UTF-8'}">
-                                            <i class="icon-refresh"></i> {l s='Update pickup points cache' mod='globkuriermodule'}
-                                        </button>
-                                        <span id="cacheLoading" style="display:none; margin-left:8px;"><i class="icon-refresh icon-spin"></i></span>
-                                    </div>
-                                    {/if}
 
                                 </div>
                             </div>
@@ -815,6 +713,7 @@
    instead of straight into <script> text, which HTML-escaping cannot pass through
    without corrupting the JSON's own quote characters. *}
 <div id="gk-templates-data" data-json="{$gk_templates_json|escape:'html':'UTF-8'}" style="display:none" aria-hidden="true"></div>
+<div id="gk-pickup-carriers-data" data-json="{$gk_pickup_carriers_json|escape:'html':'UTF-8'}" data-gk-carriers="{$gk_point_carriers_json|escape:'html':'UTF-8'}" data-ps-carriers="{$gk_ps_carriers_json|escape:'html':'UTF-8'}" style="display:none" aria-hidden="true"></div>
 
 <script type="text/javascript">
     // Assigned directly on window (not as local const/let) because configApp.jquery.js

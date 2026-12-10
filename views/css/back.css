@@ -167,6 +167,16 @@
 .gk-operator-select select { width:100% !important; box-sizing:border-box; }
 .gk-operator-point { flex:0 0 160px; min-width:0; }
 .gk-operator-point input { width:100%; box-sizing:border-box; }
+.gk-pickup-carriers-header,
+.gk-pickup-carrier-row { display:grid; grid-template-columns:minmax(140px,1.2fr) minmax(140px,1.2fr) minmax(120px,1fr) 90px 40px; gap:12px; align-items:center; }
+.gk-pickup-carriers-header { padding:0 0 8px; border-bottom:2px solid #d0dae4; margin-bottom:4px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:#8a9db0; }
+.gk-pickup-carrier-row { padding:10px 0; border-bottom:1px solid #edf2f7; }
+.gk-pickup-carrier-row select { width:100% !important; box-sizing:border-box; }
+.gk-pickup-carrier-row .gk-pc-cod { margin:0; text-align:center; }
+#gk-pickup-carrier-add { margin-top:12px; }
+.gk-sender-points { display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:12px; }
+.gk-sender-points label { font-weight:600; font-size:12px; color:#1a2840; }
+.gk-sender-points input { margin-top:4px; font-weight:normal; }
 
 /* Template editor */
 .gk-tmpl-layout { display:flex; gap:16px; align-items:flex-start; min-height:360px; }
@@ -1719,4 +1729,99 @@ body[class*="controller-adminglobkurier"] h4.modal-title span.closeModal {
         flex-basis: 100%;
         margin-left: 0;
     }
+}
+
+/* ── Point picker on the new shipment form (5 nearest + search + map) ── */
+#terminalPickerModal .gk-pp-search {
+    margin-bottom: 12px;
+}
+#terminalPickerModal .gk-pp-heading {
+    margin: 0 0 8px;
+    font-weight: 600;
+}
+#terminalPickerModal .gk-pp-loader,
+#terminalPickerModal .gk-pp-empty {
+    margin: 8px 0;
+    color: #6c757d;
+}
+#terminalPickerModal .gk-pp-list {
+    list-style: none;
+    margin: 0 0 8px;
+    padding: 0;
+}
+#terminalPickerModal .gk-pp-item + .gk-pp-item {
+    margin-top: 6px;
+}
+#terminalPickerModal .gk-pp-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin: 0;
+    padding: 8px 12px;
+    border: 1px solid #dfe3e8;
+    border-radius: 4px;
+    font-weight: normal;
+    cursor: pointer;
+}
+#terminalPickerModal .gk-pp-card:hover {
+    border-color: #9fb4c7;
+}
+#terminalPickerModal .gk-pp-item.is-selected .gk-pp-card {
+    border-color: #2fb5d2;
+    box-shadow: 0 0 0 1px #2fb5d2;
+}
+#terminalPickerModal .gk-pp-radio {
+    flex: 0 0 auto;
+    margin: 3px 0 0;
+}
+#terminalPickerModal .gk-pp-body {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+#terminalPickerModal .gk-pp-code,
+#terminalPickerModal .gk-pp-hours {
+    color: #6c757d;
+    font-size: .9em;
+    font-weight: normal;
+}
+#terminalPickerModal .gk-pp-distance {
+    flex: 0 0 auto;
+    color: #2b6cb0;
+    font-weight: 600;
+    white-space: nowrap;
+}
+#terminalPickerModal .gk-pp-more {
+    padding-left: 0;
+}
+#terminalPickerModal .gk-pp-map {
+    height: 380px;
+    margin-top: 6px;
+    border: 1px solid #dfe3e8;
+    border-radius: 4px;
+}
+#terminalPickerModal .gk-pp-map-error {
+    padding: 12px;
+}
+#terminalPickerModal .gk-pp-marker {
+    background: none;
+    border: 0;
+}
+#terminalPickerModal .gk-pp-marker span {
+    display: block;
+    width: 24px;
+    height: 24px;
+    border: 2px solid #fff;
+    border-radius: 50% 50% 50% 0;
+    background: #2b6cb0;
+    transform: rotate(-45deg);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, .4);
+}
+#terminalPickerModal .gk-pp-marker.is-selected span {
+    background: #2f9e44;
+}
+#terminalPickerModal .gk-pp-popup p {
+    margin: 0 0 4px;
+    text-align: center;
 }
