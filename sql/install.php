@@ -55,7 +55,7 @@ $sql[] = 'CREATE TABLE IF NOT EXISTS `' . _DB_PREFIX_ . 'gk_log` (
 
 $sql[] = 'CREATE TABLE IF NOT EXISTS `' . _DB_PREFIX_ . 'gk_terminal_pickup` (
    `cart_id` int(11) NOT NULL,
-   `type` varchar(128) NOT NULL,
+   `type` varchar(130) NOT NULL,
    `code` varchar(64) NOT NULL,
    `source` varchar(8) DEFAULT NULL,
    PRIMARY KEY  (`cart_id`)

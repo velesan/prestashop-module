@@ -25,7 +25,7 @@ if (!defined('_PS_VERSION_')) {
  * Upgrade script 3.6.x → 3.7.0
  *
  * Changes:
- *  1. gk_terminal_pickup: `type` widened to 128 chars (now holds carrierName|serviceCode,
+ *  1. gk_terminal_pickup: `type` widened to 130 chars (now holds carrierName|serviceCode,
  *     e.g. "Globkurier Crossborder|PACKETA_POINT"), `code` to 64, new nullable `source`
  *     (list / search / map - where the customer picked the point). Idempotent.
  *  2. The 6 fixed pickup carriers (*Enabled / *Carrier) are migrated to the pickupCarriers
@@ -43,7 +43,7 @@ function upgrade_module_3_7_0($module)
     if ($db->executeS('SHOW TABLES LIKE \'' . pSQL($table) . '\'')) {
         if (!$db->execute(
             'ALTER TABLE `' . $table . '`
-             MODIFY `type` VARCHAR(128) NOT NULL,
+             MODIFY `type` VARCHAR(130) NOT NULL,
              MODIFY `code` VARCHAR(64) NOT NULL'
         )) {
             return false;

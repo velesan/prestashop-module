@@ -52,6 +52,7 @@ class PickupCarriers
         'dpdpickup' => ['carrierName' => 'DPD', 'type' => 'dpdpickup', 'cod' => false],
     ];
 
+    // carrierName|serviceCode must fit gk_terminal_pickup.type (130)
     private const MAX_NAME_LENGTH = 64;
 
     /**
@@ -154,6 +155,22 @@ class PickupCarriers
         }
 
         return $rows;
+    }
+
+    /**
+     * JSON of the pickup carrier list as posted by the config page.
+     *
+     * @param mixed $posted Tools::getValue('config_pickupCarriers')
+     *
+     * @return string
+     */
+    public static function decodePosted($posted): string
+    {
+        $posted = trim((string) $posted);
+
+        // The config page URL-encodes the JSON (see configApp.jquery.js); plain JSON is
+        // still accepted from a page loaded before the update
+        return strpos($posted, '%') === 0 ? rawurldecode($posted) : $posted;
     }
 
     /**

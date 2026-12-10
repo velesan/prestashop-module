@@ -2208,12 +2208,26 @@ function buildHeaders() {
 	// a GK carrier name in it, e.g. "Kurier DPD" -> "DPD"; else its first word).
 	function resolveCustomerCarrier(offers) {
 		const iv = window.InitialValues || {};
-		const terminalWord = TERMINAL_CARRIER_WORDS[String(GK.state.terminalType || iv.terminalType || '').toLowerCase()];
-		if (terminalWord) {
-			const pointOffer = offers.find(function(offer) {
-				return carrierNameWords(offer.carrierName).indexOf(terminalWord) !== -1 && (offer.deliveryTypes || []).indexOf('POINT') !== -1;
+		const terminalType = String(GK.state.terminalType || iv.terminalType || '').trim();
+		let pointOffer = null;
+		if (terminalType.indexOf('|') > -1) {
+			// carrierName|serviceCode: that carrier's point offer, the same service if quoted
+			const carrierName = terminalType.slice(0, terminalType.indexOf('|')).toLowerCase();
+			const serviceCode = terminalType.slice(terminalType.indexOf('|') + 1);
+			const carrierOffers = offers.filter(function(offer) {
+				return String(offer.carrierName || '').toLowerCase() === carrierName && serviceDeliversToPoint(offer);
 			});
-			if (pointOffer) return { carrier: pointOffer.carrierName, delivery: 'POINT' };
+			pointOffer = carrierOffers.find(function(offer) { return serviceCode && offer.serviceCode === serviceCode; }) || carrierOffers[0] || null;
+		} else {
+			const terminalWord = TERMINAL_CARRIER_WORDS[terminalType.toLowerCase()];
+			pointOffer = terminalWord ? offers.find(function(offer) {
+				return carrierNameWords(offer.carrierName).indexOf(terminalWord) !== -1 && serviceDeliversToPoint(offer);
+			}) : null;
+		}
+		if (pointOffer) {
+			// Packeta delivers to points with deliveryTypes CROSSBORDER, not POINT
+			const delivery = (pointOffer.deliveryTypes || []).indexOf('POINT') !== -1 ? 'POINT' : 'ALL';
+			return { carrier: pointOffer.carrierName, delivery: delivery };
 		}
 		const psCarrier = iv.prestaCarrier || {};
 		const template = (window.GkTemplates || []).find(function(t) {
@@ -3279,9 +3293,15 @@ function applyPickupMethodAddonLogic() {
 function serviceNeedsReceiverPoint(service) {
     if (!service) return false;
     const cr = GK.state.customRequired;
-    return (Array.isArray(service.deliveryTypes) && service.deliveryTypes.indexOf('POINT') > -1)
-        || service.onDemandDeliveryPointRequired === true
-        || !!(cr && cr.receiverAddressPointId === true);
+    return serviceDeliversToPoint(service) || !!(cr && cr.receiverAddressPointId === true);
+}
+
+/**
+ * Whether an offer delivers to a pickup point, from the offer alone.
+ */
+function serviceDeliversToPoint(offer) {
+    return !!offer && ((Array.isArray(offer.deliveryTypes) && offer.deliveryTypes.indexOf('POINT') > -1)
+        || offer.onDemandDeliveryPointRequired === true);
 }
 
 /**

@@ -211,7 +211,7 @@ class GlobkurierApi
         $r = json_decode($result, true);
 
         if ((int) $resInfo['http_code'] > 299) {
-            throw new ServerErrorException('HTTP code means error', $data, $r ? $r : []);
+            throw new ServerErrorException('HTTP code means error', $data, $r ? $r : [], (int) $resInfo['http_code']);
         }
 
         return $r;

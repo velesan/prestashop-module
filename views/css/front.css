@@ -275,6 +275,13 @@
 /* Pickup point list: nearest points first, map on demand */
 .gk-pickup-widget {
     padding: 12px 0;
+    text-align: start;
+}
+/* PS 1.7 Classic right-aligns labels in the carrier row; set on the card's children too,
+   since the theme's checkout label rules outrank a class selector */
+.gk-pickup-widget .gk-pickup-card,
+.gk-pickup-widget .gk-pickup-card * {
+    text-align: start;
 }
 .gk-pickup-widget .gk-pickup-heading {
     margin: 0 0 8px;

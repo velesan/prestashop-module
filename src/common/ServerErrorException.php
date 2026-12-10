@@ -28,11 +28,17 @@ class ServerErrorException extends \Exception
     /** @var array */
     protected $response;
 
-    public function __construct($message, array $requestData, array $responseData)
+    /**
+     * @param string $message
+     * @param array $requestData
+     * @param array $responseData
+     * @param int $httpCode HTTP status of the response, available as getCode()
+     */
+    public function __construct($message, array $requestData, array $responseData, $httpCode = 0)
     {
         $this->request = $requestData;
         $this->response = $responseData;
-        parent::__construct($message, 0, null);
+        parent::__construct($message, (int) $httpCode, null);
     }
 
     /**

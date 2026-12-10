@@ -217,7 +217,15 @@ class GlobkuriermoduleRestinterfaceModuleFrontController extends ModuleFrontCont
         }
 
         $countryIso = Tools::strtoupper((string) Tools::getValue('country_iso'));
-        $countries = $this->module->getGkCountriesMap($config);
+        try {
+            $countries = $this->module->getGkCountriesMap($config);
+        } catch (Exception $e) {
+            // GK /countries down while the countries cache is expired: JSON, not a 500
+            Globkuriermodule\Common\Logger::error('GK countries: ' . $e->getMessage());
+            $this->sendJson(['success' => false, 'points' => []]);
+
+            return true;
+        }
         if (!preg_match('/^[A-Z]{2}$/', $countryIso) || empty($countries[$countryIso])) {
             // Without countryId GK searches in Poland
             $this->sendJson(['success' => false, 'message' => 'Unknown country', 'points' => []]);

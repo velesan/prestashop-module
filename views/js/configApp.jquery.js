@@ -898,7 +898,8 @@
 					type: item.dataset.type || '',
 				}))
 				.filter((row) => row.reference > 0 && row.carrierName !== '');
-			hidden.value = JSON.stringify(data);
+			// URL-encoded: Tools::getValue() strips backslashes, which would break the JSON
+			hidden.value = encodeURIComponent(JSON.stringify(data));
 		};
 
 		list.addEventListener('change', (e) => {

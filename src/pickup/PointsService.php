@@ -158,6 +158,7 @@ class PointsService
         }
 
         @file_put_contents($cacheFile, json_encode($points));
+        self::sweepCache();
 
         return $points;
     }
@@ -289,9 +290,14 @@ class PointsService
 
                 return $response;
             } catch (ServerErrorException $e) {
-                // Login rejected - fall through to a guest request
-                \Configuration::updateValue(self::LOGIN_FAILED_KEY, time());
-                Logger::error('GK points: login to the GlobKurier account failed, searching as a guest. Log in again on the module configuration page.');
+                // Only rejected credentials block logging in; a GK outage or rate limit (5xx,
+                // 429) on auth/login is retried with the next search
+                if (in_array($e->getCode(), [400, 401, 403], true)) {
+                    \Configuration::updateValue(self::LOGIN_FAILED_KEY, time());
+                    Logger::error('GK points: login to the GlobKurier account failed, searching as a guest. Log in again on the module configuration page.');
+                } else {
+                    Logger::error('GK points: GlobKurier login unavailable (HTTP ' . $e->getCode() . '), searching as a guest this time.');
+                }
             }
         }
 
@@ -348,13 +354,52 @@ class PointsService
      */
     private function getCacheFile(array $query): string
     {
-        $dir = _PS_CACHE_DIR_ . 'globkuriermodule_points/';
+        $dir = self::getCacheDir();
         if (!is_dir($dir)) {
             @mkdir($dir, 0755, true);
         }
         ksort($query);
 
         return $dir . md5($this->api->getBaseApiUrl() . '?' . http_build_query($query)) . '.json';
+    }
+
+    /**
+     * @return string the points cache folder
+     */
+    private static function getCacheDir(): string
+    {
+        return _PS_CACHE_DIR_ . 'globkuriermodule_points/';
+    }
+
+    /**
+     * Every search writes its own file, so expired ones are removed now and then (about
+     * once per 100 writes) to keep the folder from growing without limit. Files younger
+     * than a day stay: the carriers list is cached that long.
+     */
+    private static function sweepCache(): void
+    {
+        if (mt_rand(1, 100) !== 1) {
+            return;
+        }
+        foreach (glob(self::getCacheDir() . '*.json') ?: [] as $file) {
+            if (time() - (int) @filemtime($file) > 86400) {
+                @unlink($file);
+            }
+        }
+    }
+
+    /**
+     * Removes the points cache folder (uninstall).
+     */
+    public static function clearCache(): void
+    {
+        $dir = self::getCacheDir();
+        foreach (glob($dir . '*.json') ?: [] as $file) {
+            @unlink($file);
+        }
+        if (is_dir($dir)) {
+            @rmdir($dir);
+        }
     }
 
     /**

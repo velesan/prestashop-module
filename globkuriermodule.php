@@ -138,6 +138,7 @@ class Globkuriermodule extends Module
         Configuration::deleteByName('GLOBKURIER_GITHUB_LATEST_VER');
         Configuration::deleteByName('GLOBKURIER_GITHUB_CACHE_TIME');
         Globkuriermodule\Pickup\PointsService::forgetToken();
+        Globkuriermodule\Pickup\PointsService::clearCache();
         ModuleTabs::uninstall();
         // include(dirname(__FILE__).'/sql/uninstall.php');
         Config::purge();
@@ -666,7 +667,7 @@ class Globkuriermodule extends Module
         $valid = true;
         $posted = Tools::getValue('config_pickupCarriers');
         if ($posted !== false) {
-            $rows = json_decode((string) $posted, true);
+            $rows = json_decode(Globkuriermodule\Pickup\PickupCarriers::decodePosted($posted), true);
             $references = [];
             foreach (is_array($rows) ? $rows : [] as $row) {
                 $reference = isset($row['reference']) ? (int) $row['reference'] : 0;

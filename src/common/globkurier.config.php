@@ -215,7 +215,7 @@ class Config
                 }
                 if ($key === 'pickupCarriers') {
                     // Posted by the config page as one JSON list
-                    $v = \Globkuriermodule\Pickup\PickupCarriers::sanitize($v);
+                    $v = \Globkuriermodule\Pickup\PickupCarriers::sanitize(\Globkuriermodule\Pickup\PickupCarriers::decodePosted($v));
                 }
                 $this->$key = $v;
             }

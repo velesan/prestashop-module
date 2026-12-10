@@ -702,7 +702,12 @@
 
     // --- Entry point: delivery step shown or refreshed ---
 
+    // Carrier checked when the widgets were last activated (see the carrier click handler)
+    let checkedCarrierId = null;
+
     const activateWidget = () => {
+        const $checkedRadio = $(CARRIER_RADIOS).filter(':checked').first();
+        checkedCarrierId = $checkedRadio.length ? parseInt($checkedRadio.val(), 10) || 0 : 0;
         $('.gk-pickup-widget').each(function () {
             bindWidget($(this));
         });
@@ -787,8 +792,16 @@
         }
     });
 
-    // Another carrier picked: the saved point no longer applies
-    $(document).on('click', CARRIER_RADIOS, () => {
+    // Another carrier picked: the saved point no longer applies. A click on the carrier
+    // already picked fires no change, so PS doesn't refresh the step - nothing to reset.
+    $(document).on('click', CARRIER_RADIOS, function () {
+        const carrierId = parseInt($(this).val(), 10) || 0;
+        if (carrierId === checkedCarrierId) {
+            // Keeps the point; shows the list again, or loads it if the widget has none
+            activateWidget();
+            return true;
+        }
+        checkedCarrierId = carrierId;
         $('.gk-pickup-widget').each(function () {
             resetWidget($(this));
         });
