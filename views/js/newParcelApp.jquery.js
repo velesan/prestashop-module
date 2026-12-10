@@ -139,7 +139,9 @@ function setProcessing(on) {
 		// (insurance / declared value amount inputs live in the value-range addon
 		// groups and are managed by renderAddonsList()/applyValueRangeFilter())
 		const receiverIso = (s.receiver && s.receiver.country && (s.receiver.country.isoCode || s.receiver.country.code || s.receiver.country.iso)) || (window.InitialValues && window.InitialValues.receiver && window.InitialValues.receiver.countryCode) || null;
-		const isInternational = receiverIso && (receiverIso.toUpperCase() !== 'PL');
+		// Also on a domestic route when GK asks for it (customRequiredFields.purpose)
+		const isInternational = (receiverIso && (receiverIso.toUpperCase() !== 'PL'))
+			|| !!(s.customRequired && s.customRequired.purpose === true);
 		$('#purposeGroup').toggle(!!isInternational);
 		if (!isInternational) {
 			$('#purposeSelect').val('');
@@ -500,7 +502,7 @@ function showOrderErrors(obj, generalMessages) {
 			// Add pointId driven by API: customRequiredFields returns senderAddressPointId/receiverAddressPointId.
 			// Fall back to service-based heuristic when customRequired not yet loaded.
 			const cr = GK.state.customRequired;
-			const deliveryIsToPoint = !!(s.pickedService && s.pickedService.deliveryTypes && s.pickedService.deliveryTypes.includes('POINT'));
+			const deliveryIsToPoint = serviceNeedsReceiverPoint(s.pickedService);
 			const isPointDelivery = cr
 				? (role === 'sender' ? cr.senderAddressPointId === true : cr.receiverAddressPointId === true)
 				: (isPointLikeCollectionType(collectionType) || (role === 'receiver' && deliveryIsToPoint));
@@ -568,14 +570,11 @@ function showOrderErrors(obj, generalMessages) {
 
 		});
 
-		// Add international shipment fields (like Angular)
-		if (data.senderAddress.countryId !== data.receiverAddress.countryId) {
-			if (s.additionalInfo && s.additionalInfo.declaredValue) {
-				data.declaredValue = s.additionalInfo.declaredValue;
-			}
-			if (s.additionalInfo && s.additionalInfo.purpose) {
-				data.purpose = s.additionalInfo.purpose;
-			}
+		// purpose: international shipments, and any route GK asks it for (customRequiredFields)
+		const purposeRequired = !!(GK.state.customRequired && GK.state.customRequired.purpose === true);
+		if ((data.senderAddress.countryId !== data.receiverAddress.countryId || purposeRequired)
+			&& s.additionalInfo && s.additionalInfo.purpose) {
+			data.purpose = s.additionalInfo.purpose;
 		}
 
 		// Add the customs section only when GET /customs/config actually returned
@@ -1029,17 +1028,21 @@ function showOrderErrors(obj, generalMessages) {
 			}
 		}
 
-		// Validate international shipment fields
-		if (GK.state.sender && GK.state.sender.country && GK.state.receiver && GK.state.receiver.country &&
-			GK.state.sender.country.id !== GK.state.receiver.country.id) {
-			if (!GK.state.additionalInfo || !GK.state.additionalInfo.purpose) {
-				showOrderErrors({ purpose: 'Purpose is required for international shipments' });
-				return;
-			}
-			if (!GK.state.additionalInfo || !GK.state.additionalInfo.declaredValue) {
-				showOrderErrors({ declaredValue: 'Declared value is required for international shipments' });
-				return;
-			}
+		// purpose and declared value only when GK requires them (customRequiredFields) - not for
+		// every international route: e.g. PL -> CZ inside the EU needs neither
+		const required = GK.state.customRequired || {};
+		const info = GK.state.additionalInfo || {};
+		if (required.purpose === true && !info.purpose) {
+			showOrderErrors({ purpose: 'Purpose is required for this shipment' });
+			return;
+		}
+		// With a customs declaration GK takes the declared value from it
+		const declaredValueAddon = (GK.state.serviceOptions || []).some(function(o) { return o.category === 'DECLARED_VALUE'; });
+		if ((required.declaredValue === true || declaredValueAddon) && !isCustomsActive()
+			&& !(parseFloat(String(info.declaredValue || '').replace(',', '.')) >= 1)) {
+			// GK accepts 1 or more
+			showOrderErrors({ declaredValue: 'Declared value is required for this shipment (min. 1)' });
+			return;
 		}
 
 		// Block placing the order while a customs declaration is required (this route
@@ -1433,27 +1436,10 @@ function initStateFromInitialValues() {
 		}
 		// Initialize receiver points from InitialValues (like Angular)
 		if (iv.terminalCode && iv.terminalType) {
-			switch (iv.terminalType) {
-				case 'inpost':
-					GK.state.additionalInfo.inPostReceiverPoint = { id: iv.terminalCode };
-					break;
-				case 'inpost_cod':
-				case 'inpostCod':
-					GK.state.additionalInfo.inPostReceiverPoint = { id: iv.terminalCode };
-					break;
-				case 'ruch':
-					GK.state.additionalInfo.paczkaRuchReceiverPoint = { id: iv.terminalCode };
-					break;
-				case 'pocztex48owp':
-					GK.state.additionalInfo.pocztex48owpReceiverPoint = { id: iv.terminalCode };
-					break;
-				case 'dhlparcel':
-					GK.state.additionalInfo.dhlparcelReceiverPoint = { id: iv.terminalCode };
-					break;
-				case 'dpdpickup':
-					GK.state.additionalInfo.dpdpickupReceiverPoint = { id: iv.terminalCode };
-					break;
-			}
+			// Old fixed-carrier keys and carrierName|serviceCode (e.g. Packeta) alike
+			GK.state.additionalInfo[receiverPointKeyForType((iv.terminalType + '').trim())] = { id: iv.terminalCode };
+			GK.state.receiver = GK.state.receiver || {};
+			GK.state.receiver.terminal = iv.terminalCode;
 		}
 
 		// Also set default sender point if available (like Angular)
@@ -1660,6 +1646,9 @@ function populateReceiverPoints() {
         }
         if (GK.state.additionalInfo.fedexReceiverPoint && GK.state.additionalInfo.fedexReceiverPoint.id) {
             $('#fedexReceiverLabel').text('[' + GK.state.additionalInfo.fedexReceiverPoint.id + ']');
+        }
+        if (GK.state.additionalInfo.genericReceiverPoint && GK.state.additionalInfo.genericReceiverPoint.id) {
+            $('#genericReceiverLabel').text('[' + GK.state.additionalInfo.genericReceiverPoint.id + ']');
         }
         if (GK.state.additionalInfo.fedexSenderPoint && GK.state.additionalInfo.fedexSenderPoint.id) {
             $('#fedexSenderLabel').text('[' + GK.state.additionalInfo.fedexSenderPoint.id + ']');
@@ -2222,12 +2211,26 @@ function buildHeaders() {
 	// a GK carrier name in it, e.g. "Kurier DPD" -> "DPD"; else its first word).
 	function resolveCustomerCarrier(offers) {
 		const iv = window.InitialValues || {};
-		const terminalWord = TERMINAL_CARRIER_WORDS[String(GK.state.terminalType || iv.terminalType || '').toLowerCase()];
-		if (terminalWord) {
-			const pointOffer = offers.find(function(offer) {
-				return carrierNameWords(offer.carrierName).indexOf(terminalWord) !== -1 && (offer.deliveryTypes || []).indexOf('POINT') !== -1;
+		const terminalType = String(GK.state.terminalType || iv.terminalType || '').trim();
+		let pointOffer = null;
+		if (terminalType.indexOf('|') > -1) {
+			// carrierName|serviceCode: that carrier's point offer, the same service if quoted
+			const carrierName = terminalType.slice(0, terminalType.indexOf('|')).toLowerCase();
+			const serviceCode = terminalType.slice(terminalType.indexOf('|') + 1);
+			const carrierOffers = offers.filter(function(offer) {
+				return String(offer.carrierName || '').toLowerCase() === carrierName && serviceDeliversToPoint(offer);
 			});
-			if (pointOffer) return { carrier: pointOffer.carrierName, delivery: 'POINT' };
+			pointOffer = carrierOffers.find(function(offer) { return serviceCode && offer.serviceCode === serviceCode; }) || carrierOffers[0] || null;
+		} else {
+			const terminalWord = TERMINAL_CARRIER_WORDS[terminalType.toLowerCase()];
+			pointOffer = terminalWord ? offers.find(function(offer) {
+				return carrierNameWords(offer.carrierName).indexOf(terminalWord) !== -1 && serviceDeliversToPoint(offer);
+			}) : null;
+		}
+		if (pointOffer) {
+			// Packeta delivers to points with deliveryTypes CROSSBORDER, not POINT
+			const delivery = (pointOffer.deliveryTypes || []).indexOf('POINT') !== -1 ? 'POINT' : 'ALL';
+			return { carrier: pointOffer.carrierName, delivery: delivery };
 		}
 		const psCarrier = iv.prestaCarrier || {};
 		const template = (window.GkTemplates || []).find(function(t) {
@@ -3286,6 +3289,46 @@ function applyPickupMethodAddonLogic() {
     updatePickupMetaVisibility();
 }
 
+/**
+ * Whether the service delivers to a pickup point. Packeta ("Globkurier Crossborder") has
+ * deliveryTypes CROSSBORDER and only onDemandDeliveryPointRequired tells it needs a point.
+ */
+function serviceNeedsReceiverPoint(service) {
+    if (!service) return false;
+    const cr = GK.state.customRequired;
+    return serviceDeliversToPoint(service) || !!(cr && cr.receiverAddressPointId === true);
+}
+
+/**
+ * Whether an offer delivers to a pickup point, from the offer alone.
+ */
+function serviceDeliversToPoint(offer) {
+    return !!offer && ((Array.isArray(offer.deliveryTypes) && offer.deliveryTypes.indexOf('POINT') > -1)
+        || offer.onDemandDeliveryPointRequired === true);
+}
+
+/**
+ * additionalInfo key of the receiver point for a cart pickup type: an old fixed-carrier key
+ * ('inpost', 'ruch', ...) or carrierName|serviceCode.
+ */
+function receiverPointKeyForType(type) {
+    const legacy = {
+        inpost: 'inPostReceiverPoint', inpost_cod: 'inPostReceiverPoint', inpostCod: 'inPostReceiverPoint',
+        ruch: 'paczkaRuchReceiverPoint', pocztex48owp: 'pocztex48owpReceiverPoint',
+        dhlparcel: 'dhlparcelReceiverPoint', dpdpickup: 'dpdpickupReceiverPoint'
+    };
+    const key = (type || '') + '';
+    if (legacy[key]) return legacy[key];
+    const n = key.split('|')[0].toLowerCase();
+    if (n.indexOf('inpost') > -1) return 'inPostReceiverPoint';
+    if (n.indexOf('orlen') > -1 || n.indexOf('ruch') > -1) return 'paczkaRuchReceiverPoint';
+    if (n.indexOf('poczta') > -1) return 'pocztex48owpReceiverPoint';
+    if (n.indexOf('dhl') > -1) return 'dhlparcelReceiverPoint';
+    if (n.indexOf('dpd') > -1) return 'dpdpickupReceiverPoint';
+    if (n.indexOf('fedex') > -1) return 'fedexReceiverPoint';
+    return 'genericReceiverPoint';
+}
+
 function updateCarrierDependentUI() {
     const s = GK.state;
     if (!s.pickedService) return;
@@ -3302,10 +3345,9 @@ function updateCarrierDependentUI() {
     if ($pma.children().length) {
         if (sendingType === 'POINT') { $pma.hide(); } else { $pma.show(); }
     }
-    // Receiver point selection ONLY when deliveryTypes contains POINT (dostawa do paczkomatu)
-    // This is independent of how we send it (courier pickup vs point drop-off)
-    const hasPointDelivery = s.pickedService.deliveryTypes && s.pickedService.deliveryTypes.includes('POINT');
-    const showReceiver = hasPointDelivery;
+    // Receiver point selection when the service delivers to a point, independent of how we
+    // send it (courier pickup vs point drop-off)
+    const showReceiver = serviceNeedsReceiverPoint(s.pickedService);
     if (showReceiver && name.indexOf('inpost') > -1) {
         $('.receiverAddressPointIdinpost').show();
     } else if (showReceiver && (name.indexOf('orlen') > -1 || name.indexOf('ruch') > -1)) {
@@ -3318,6 +3360,10 @@ function updateCarrierDependentUI() {
         $('.receiverAddressPointIddpd').show();
     } else if (showReceiver && name.indexOf('fedex') > -1) {
         $('.receiverAddressPointIdfedex').show();
+    } else if (showReceiver) {
+        // Any other point carrier, e.g. Packeta ("Globkurier Crossborder")
+        $('#genericReceiverCarrier').text(s.pickedService.carrierName || '');
+        $('.receiverAddressPointIdgeneric').show();
     }
 
     // Sender point selection: show for POINT and CROSSBORDER collection types.
@@ -3705,13 +3751,8 @@ function resolveReceiverCalcState(countryId) {
 				// to show the same field, not the only one (see the comment where
 				// groupsHtml builds this block).
 				if (json.declaredValue) {
+					// Left empty for the merchant: GK rejects 0 (minimum 1)
 					$('.gk-value-addon-group[data-group="DECLARED_VALUE"]').show();
-					// Initialize declaredValue with default value if not set
-					if (!GK.state.additionalInfo || !GK.state.additionalInfo.declaredValue) {
-						GK.state.additionalInfo = GK.state.additionalInfo || {};
-						GK.state.additionalInfo.declaredValue = '0'; // Default value
-						$('#declaredValueInput').val('0');
-					}
 				}
 				if (json.purpose) {
 					$('#purposeGroup').show();
@@ -5392,6 +5433,7 @@ function renderServicesAndBind() {
 				'dhlparcelReceiverPoint',
 				'dpdpickupReceiverPoint',
 				'fedexReceiverPoint',
+				'genericReceiverPoint',
 				// sender points
 				'inPostSenderPoint',
 				'dhlparcelSenderPoint',
@@ -5407,7 +5449,7 @@ function renderServicesAndBind() {
 			if (GK.state.sender && Object.prototype.hasOwnProperty.call(GK.state.sender, 'terminal')) delete GK.state.sender.terminal;
 
 			// Clear labels in UI.
-			$('#inpostReceiverLabel, #orlenReceiverLabel, #pocztexReceiverLabel, #dhlReceiverLabel, #dpdReceiverLabel, #fedexReceiverLabel').text('');
+			$('#inpostReceiverLabel, #orlenReceiverLabel, #pocztexReceiverLabel, #dhlReceiverLabel, #dpdReceiverLabel, #fedexReceiverLabel, #genericReceiverLabel').text('');
 			$('#inpostSenderLabel, #orlenSenderLabel, #pocztexSenderLabel, #dhlSenderLabel, #dpdSenderLabel, #fedexSenderLabel').text('');
 			$('#senderPointLabel').text('');
 
@@ -5415,18 +5457,7 @@ function renderServicesAndBind() {
 			const iv = window.InitialValues;
 			if (!GK.state.additionalInfo) GK.state.additionalInfo = {};
 			if (iv && iv.terminalCode && iv.terminalType) {
-				const tt = (iv.terminalType + '').trim();
-				if (tt === 'inpost' || tt === 'inpost_cod' || tt === 'inpostCod') {
-					GK.state.additionalInfo.inPostReceiverPoint = { id: iv.terminalCode };
-				} else if (tt === 'ruch') {
-					GK.state.additionalInfo.paczkaRuchReceiverPoint = { id: iv.terminalCode };
-				} else if (tt === 'pocztex48owp') {
-					GK.state.additionalInfo.pocztex48owpReceiverPoint = { id: iv.terminalCode };
-				} else if (tt === 'dhlparcel') {
-					GK.state.additionalInfo.dhlparcelReceiverPoint = { id: iv.terminalCode };
-				} else if (tt === 'dpdpickup') {
-					GK.state.additionalInfo.dpdpickupReceiverPoint = { id: iv.terminalCode };
-				}
+				GK.state.additionalInfo[receiverPointKeyForType((iv.terminalType + '').trim())] = { id: iv.terminalCode };
 				GK.state.receiver = GK.state.receiver || {};
 				GK.state.receiver.terminal = iv.terminalCode;
 			}
@@ -5709,69 +5740,480 @@ function renderServicesAndBind() {
 	});
 	}
 
-	// ============ Terminal picker (jQuery rebuild of Angular globTerminalPicker) ============
-	function fetchTerminals(query) {
+	// ============ Point picker (receiver and sender points) ============
+	// Same flow as the checkout widget: the 5 points nearest to the address are listed
+	// first, a search box takes a post code, town, street or point code, and "Show more
+	// on the map" opens a Leaflet map that loads the points of the visible area.
+	// Points come from GET /points by the picked offer's productId.
+	const PICKER_LIST_SIZE = 5;
+	const PICKER_SEARCH_MIN = 3;
+	const PICKER_SEARCH_DEBOUNCE_MS = 300;
+	// 1 km first, 2 km when it gives fewer than 5 points, 10 km only when there are none
+	const PICKER_NEAREST_STEPS = [1, 2, 10];
+	const PICKER_LEAFLET = {
+		css: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
+		js: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
+		clusterCss: 'https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css',
+		clusterDefaultCss: 'https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css',
+		clusterJs: 'https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js'
+	};
+	// Post code formats; a query matching one is searched as "nearest to this post code",
+	// anything else as a text filter
+	const PICKER_POSTCODE_PATTERNS = {
+		PL: /^\d{2}-?\d{3}$/,
+		CZ: /^\d{3} ?\d{2}$/,
+		SK: /^\d{3} ?\d{2}$/,
+		HU: /^\d{4}$/,
+		RO: /^\d{6}$/,
+		DE: /^\d{5}$/,
+		AT: /^\d{4}$/,
+		SE: /^\d{3} ?\d{2}$/,
+		DK: /^\d{4}$/,
+		NO: /^\d{4}$/,
+		FI: /^\d{5}$/,
+		LT: /^(LT-?)?\d{5}$/i,
+		LV: /^(LV-?)?\d{4}$/i,
+		EE: /^\d{5}$/,
+		NL: /^\d{4} ?[A-Z]{2}$/i,
+		BE: /^\d{4}$/,
+		FR: /^\d{5}$/,
+		IT: /^\d{5}$/,
+		ES: /^\d{5}$/
+	};
+	// Other countries: digits are expected in a post code, a point id usually has letters too
+	const PICKER_GENERIC_POSTCODE = /^(?=(?:\D*\d){3})[A-Z0-9][A-Z0-9 -]{2,9}$/i;
+
+	const picker = {
+		requestId: 0,
+		points: [],
+		mapPoints: new Map(),
+		selected: null,
+		loading: false,
+		searchTimer: null,
+		map: null,
+		cluster: null,
+		markers: new Map(),
+		selectedMarkerId: null,
+		fitted: false
+	};
+	let pickerLeafletPromise = null;
+
+	function pickerText(key) {
+		return $('#terminalPickerModal').attr('data-i18n-' + key) || '';
+	}
+
+	function pickerIsSender() {
+		return (GK.state.terminalTarget || '').toLowerCase().indexOf('sender') > -1;
+	}
+
+	function pickerAddress() {
+		return (pickerIsSender() ? GK.state.sender : GK.state.receiver) || {};
+	}
+
+	// Cross-border sending goes through a few GK hubs in Poland, usually far from the
+	// sender: a plain select of all of them instead of the nearest-points list
+	// The form keeps the post code as postalCode (postCode only in the API payload)
+	function pickerPostCode() {
+		const addr = pickerAddress();
+		return pickerNormalizePostcode((addr.postalCode || addr.postCode || '') + '');
+	}
+
+	// GK expects the Polish post code as 00-000
+	function pickerNormalizePostcode(value) {
+		// GK geocodes an Irish Eircode only without the space; other countries don't mind
+		const postCode = (value || '').replace(/\s+/g, '');
+		return pickerCountryIso() === 'PL' ? postCode.replace(/^(\d{2})-?(\d{3})$/, '$1-$2') : postCode;
+	}
+
+	function pickerIsCrossborder() {
+		return pickerIsSender() && getSelectedCollectionTypeForApi() === 'CROSSBORDER';
+	}
+
+	function pickerCountryIso() {
+		const country = pickerAddress().country;
+		return ((country && (country.isoCode || country.code || country.iso)) || 'PL').toUpperCase();
+	}
+
+	function pickerLooksLikePostcode(query) {
+		return (PICKER_POSTCODE_PATTERNS[pickerCountryIso()] || PICKER_GENERIC_POSTCODE).test(query);
+	}
+
+	function pickerPointAddress(point) {
+		return [point.address, [point.postCode, point.city].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+	}
+
+	function pickerFormatDistance(meters) {
+		if (typeof meters !== 'number') return '';
+		return meters < 1000 ? Math.round(meters) + ' m' : (meters / 1000).toFixed(1).replace('.', ',') + ' km';
+	}
+
+	function normalizePickerPoint(raw) {
+		const latitude = raw.latitude != null ? parseFloat(raw.latitude) : (raw.lat != null ? parseFloat(raw.lat) : NaN);
+		const longitude = raw.longitude != null ? parseFloat(raw.longitude) : (raw.lng != null ? parseFloat(raw.lng) : (raw.lon != null ? parseFloat(raw.lon) : NaN));
+		return {
+			id: (raw.id || raw.code || '') + '',
+			name: raw.name || '',
+			address: raw.address || '',
+			city: raw.city || '',
+			postCode: raw.postCode || '',
+			openingHours: raw.openingHours || '',
+			latitude: isNaN(latitude) ? null : latitude,
+			longitude: isNaN(longitude) ? null : longitude,
+			distance: typeof raw.distanceInMeters === 'number' ? raw.distanceInMeters : null
+		};
+	}
+
+	// GET /points for the picked offer in the address country; resolves to normalized points
+	function requestPoints(criteria) {
 		const s = GK.state;
-		if (!s.pickedService) return Promise.resolve();
+		if (!s.pickedService) return Promise.resolve([]);
+		const addr = pickerAddress();
 		const params = { productId: s.pickedService.id };
-		if (query) params.filter = query;
-		params.isCashOnDeliveryAddonSelected = !!(s.additionalInfo && s.additionalInfo.codAmount);
-
-		// Pass countryId so foreign points load correctly.
-		// addr.countryId is a primitive copy from init; addr.country.id is kept up-to-date
-		// by ensureCountryIdsFromIso(), so check both.
-		const target = s.terminalTarget || '';
-		const isSender = target.toLowerCase().indexOf('sender') > -1;
-		const addr = isSender ? s.sender : s.receiver;
-		const resolvedCountryId = (addr && addr.countryId) || (addr && addr.country && addr.country.id);
-		if (resolvedCountryId) {
-			params.countryId = resolvedCountryId;
+		// addr.countryId is a primitive copy from init; addr.country.id is kept up to date
+		// by ensureCountryIdsFromIso(), so check both
+		const countryId = addr.countryId || (addr.country && addr.country.id);
+		if (countryId) params.countryId = countryId;
+		// Every request is scoped: point role (sender / receiver; crossborder passed by the
+		// caller) and a 1 km radius unless the caller sets its own
+		params.addressType = pickerIsSender() ? 'sender' : 'receiver';
+		params.distance = 1;
+		Object.keys(criteria).forEach(function(key) { params[key] = criteria[key]; });
+		// Cross-border hubs are far from the sender by nature: no radius
+		if (params.addressType === 'crossborder') delete params.distance;
+		if (!pickerIsSender()) {
+			params.isCashOnDeliveryAddonSelected = !!(s.additionalInfo && s.additionalInfo.codAmount);
 		}
-
 		const url = gkApiBase() + 'points?' + new URLSearchParams(params).toString();
 		return fetch(url, { headers: buildHeaders() })
-			.then(function(r){ return r.json(); })
-			.then(function(resp){
-				// Hide error box first
-				$('#terminalErrorBox').hide();
-
-				// Check if response contains error fields
-				if (resp && resp.fields && typeof resp.fields === 'object') {
-					const errorMessages = Object.keys(resp.fields).map(function(k) {
-						return k + ': ' + resp.fields[k];
-					}).join('\n');
-					$('#terminalErrorBox').text(errorMessages).show();
-					$('#terminalSelect').html('');
-					$('#terminalHint').hide();
-					return;
+			.then(function(r) { return r.json(); })
+			.then(function(body) {
+				if (Array.isArray(body)) {
+					return body.map(normalizePickerPoint).filter(function(p) { return p.id; });
 				}
+				// Error body: {"fields": {...}} or {"general": [...]}
+				const errors = body && typeof body === 'object' ? (body.fields && typeof body.fields === 'object' ? body.fields : body) : {};
+				const message = Object.keys(errors).map(function(key) {
+					const value = errors[key];
+					return (key === 'general' ? '' : key + ': ') + (Array.isArray(value) ? value.join(', ') : value);
+				}).join('\n');
+				if (message) throw new Error(message);
+				return [];
+			});
+	}
 
-				// Handle normal list response
-				let list = resp;
-				if (!Array.isArray(list)) list = [];
-				if (!list.length) {
-					$('#terminalSelect').html('');
-					$('#terminalHint').show();
-					return;
+	function loadNearestPoints(postCode) {
+		const steps = PICKER_NEAREST_STEPS.slice();
+		const next = function(best) {
+			if (!steps.length) return Promise.resolve(best);
+			const distance = steps.shift();
+			if (distance === PICKER_NEAREST_STEPS[PICKER_NEAREST_STEPS.length - 1] && best.length) {
+				return Promise.resolve(best);
+			}
+			return requestPoints({ postCode: postCode, distance: distance }).then(function(points) {
+				// Nearest first, whatever order the API returns
+				points.sort(function(a, b) {
+					return (a.distance === null ? Infinity : a.distance) - (b.distance === null ? Infinity : b.distance);
+				});
+				if (points.length >= PICKER_LIST_SIZE) return points;
+				return next(points.length > best.length ? points : best);
+			});
+		};
+		return next([]);
+	}
+
+	function pickerSetLoading(loading) {
+		picker.loading = loading;
+		$('#terminalLoader').toggle(loading);
+		if (loading) {
+			$('#terminalHint').hide();
+			$('#terminalErrorBox').hide();
+		}
+	}
+
+	function pickerItemHtml(point, showDistance) {
+		const selected = picker.selected && picker.selected.id === point.id;
+		const title = point.name && point.name !== point.id
+			? escapeHtml(point.name) + ' <span class="gk-pp-code">' + escapeHtml(point.id) + '</span>'
+			: escapeHtml(point.id);
+		const distance = showDistance ? pickerFormatDistance(point.distance) : '';
+		return '<li class="gk-pp-item' + (selected ? ' is-selected' : '') + '">'
+			+ '<label class="gk-pp-card">'
+			+ '<input type="radio" name="gk_pp_point" class="gk-pp-radio" value="' + escapeHtml(point.id) + '"' + (selected ? ' checked' : '') + '>'
+			+ '<span class="gk-pp-body">'
+			+ '<strong class="gk-pp-name">' + title + '</strong>'
+			+ '<span class="gk-pp-address">' + escapeHtml(pickerPointAddress(point)) + '</span>'
+			+ (point.openingHours ? '<span class="gk-pp-hours">' + escapeHtml(point.openingHours) + '</span>' : '')
+			+ '</span>'
+			+ (distance ? '<span class="gk-pp-distance">' + escapeHtml(distance) + '</span>' : '')
+			+ '</label></li>';
+	}
+
+	// The first 5 points; a point picked elsewhere (search, map, saved one) that is not
+	// among them is added as the 6th
+	function renderPickerList() {
+		const listed = picker.points.slice(0, PICKER_LIST_SIZE);
+		const items = listed.map(function(point) { return pickerItemHtml(point, true); });
+		if (picker.selected && !listed.some(function(point) { return point.id === picker.selected.id; })) {
+			items.push(pickerItemHtml(picker.selected, false));
+		}
+		$('#terminalList').html(items.join(''));
+		$('#terminalHint').toggle(!items.length && !picker.loading && !$('#terminalErrorBox').is(':visible'));
+		$('#terminalSaveBtn').prop('disabled', !picker.selected);
+	}
+
+	function showPickerPoints(promise, nearest) {
+		const requestId = ++picker.requestId;
+		pickerSetLoading(true);
+		$('#terminalList').empty();
+		return promise
+			.then(function(result) {
+				if (requestId !== picker.requestId) return;
+				// The map shows every point of the current search (the list its first 5);
+				// a new search replaces them. Panning or zooming loads nothing.
+				picker.points = result.points;
+				picker.mapPoints = new Map(result.points.map(function(point) { return [point.id, point]; }));
+				if (picker.selected) picker.mapPoints.set(picker.selected.id, picker.selected);
+				$('#terminalHeading').text(pickerText(result.nearest ? 'nearest' : 'results'));
+				pickerSetLoading(false);
+				renderPickerList();
+				if (picker.map) {
+					picker.cluster.clearLayers();
+					Object.assign(picker, { markers: new Map(), selectedMarkerId: null, fitted: false });
+					refreshPickerMarkers(true);
 				}
-				const html = list.map(function(t, i){
-					const label = (t.city ? t.city + ', ' : '') + (t.address || '');
-					const id = t.id || t.code || ('pt_' + i);
-					const pointData = { id: id, city: t.city, address: t.address };
-					if (t.lat != null) pointData.lat = t.lat;
-					if (t.lng != null) pointData.lng = t.lng;
-					if (t.lon != null) pointData.lng = t.lon;
-					return '<option value="' + id + '" data-json="' + encodeURIComponent(JSON.stringify(pointData)) + '">' + label + '</option>';
-				}).join('');
-				$('#terminalSelect').html(html);
-				$('#terminalHint').hide();
 			})
-			.catch(function(e){
-				// Handle network/parsing errors
-				const errorMsg = e && e.message ? e.message : 'Error fetching terminals';
-				$('#terminalErrorBox').text(errorMsg).show();
-				$('#terminalSelect').html('');
-				$('#terminalHint').hide();
+			.catch(function(e) {
+				if (requestId !== picker.requestId) return;
+				picker.points = [];
+				pickerSetLoading(false);
+				$('#terminalErrorBox').text((e && e.message) || pickerText('error')).show();
+				renderPickerList();
+			});
+	}
+
+	function pickerNearest(postCode, fallbackFilter) {
+		return loadNearestPoints(postCode).then(function(points) {
+			if (points.length || !fallbackFilter) return { points: points, nearest: true };
+			return requestPoints({ filter: fallbackFilter }).then(function(found) { return { points: found, nearest: false }; });
+		});
+	}
+
+	function pickerSearch(query) {
+		query = (query || '').trim();
+		if (query.length < PICKER_SEARCH_MIN) return;
+		if (pickerLooksLikePostcode(query)) {
+			const postCode = pickerNormalizePostcode(query);
+			showPickerPoints(pickerNearest(postCode, query));
+		} else {
+			showPickerPoints(requestPoints({ filter: query }).then(function(points) { return { points: points, nearest: false }; }));
+		}
+	}
+
+	// A stored code may lack the country prefix GK puts on some point ids
+	// (stored "LOD44N", API id "PL_LOD44N")
+	function pickerSameCode(pointId, code) {
+		const id = (pointId + '').toLowerCase();
+		const wanted = (code + '').trim().toLowerCase();
+		return !!wanted && (id === wanted || id.slice(-(wanted.length + 1)) === '_' + wanted);
+	}
+
+	function pickerFindPoint(id) {
+		if (picker.selected && picker.selected.id === id) return picker.selected;
+		return picker.points.find(function(point) { return point.id === id; }) || picker.mapPoints.get(id) || null;
+	}
+
+	function pickerChoose(point) {
+		if (!point) return;
+		picker.selected = point;
+		renderPickerList();
+		highlightPickerMarker(point.id);
+	}
+
+	// The point already set for this target (customer's choice or default sender point):
+	// looked up by code so it shows with its address and stays selected
+	function pickerCurrentCode() {
+		const target = GK.state.terminalTarget || '';
+		const info = GK.state.additionalInfo || {};
+		if (info[target] && info[target].id) return (info[target].id + '').trim();
+		return ((pickerAddress().terminal || '') + '').trim();
+	}
+
+	function pickerRestoreCurrent(code) {
+		if (!code) return;
+		requestPoints({ filter: code }).then(function(points) {
+			const point = points.find(function(p) { return pickerSameCode(p.id, code); });
+			if (point && !picker.selected) {
+				picker.mapPoints.set(point.id, point);
+				pickerChoose(point);
+			}
+		}).catch(function() { /* the list still works without it */ });
+	}
+
+	// --- Map (Leaflet loaded on demand) ---
+
+	function pickerLoadAsset(tag, attributes) {
+		return new Promise(function(resolve, reject) {
+			const el = document.createElement(tag);
+			Object.assign(el, attributes);
+			el.onload = resolve;
+			el.onerror = reject;
+			document.head.appendChild(el);
+		});
+	}
+
+	function ensurePickerLeaflet() {
+		if (window.L && window.L.markerClusterGroup) return Promise.resolve();
+		if (!pickerLeafletPromise) {
+			pickerLeafletPromise = Promise.all([
+				pickerLoadAsset('link', { rel: 'stylesheet', href: PICKER_LEAFLET.css }),
+				pickerLoadAsset('link', { rel: 'stylesheet', href: PICKER_LEAFLET.clusterCss }),
+				pickerLoadAsset('link', { rel: 'stylesheet', href: PICKER_LEAFLET.clusterDefaultCss }),
+				window.L ? Promise.resolve() : pickerLoadAsset('script', { src: PICKER_LEAFLET.js })
+			])
+				.then(function() { return window.L.markerClusterGroup ? null : pickerLoadAsset('script', { src: PICKER_LEAFLET.clusterJs }); })
+				.catch(function(error) {
+					pickerLeafletPromise = null;
+					throw error;
+				});
+		}
+		return pickerLeafletPromise;
+	}
+
+	function pickerMarkerIcon(selected) {
+		return window.L.divIcon({
+			className: 'gk-pp-marker' + (selected ? ' is-selected' : ''),
+			html: '<span></span>',
+			iconSize: [24, 24],
+			iconAnchor: [12, 24],
+			popupAnchor: [0, -22]
+		});
+	}
+
+	function pickerPopupHtml(point) {
+		return '<div class="gk-pp-popup">'
+			+ '<p><strong>' + escapeHtml(point.name || point.id) + '</strong></p>'
+			+ '<p>' + escapeHtml(pickerPointAddress(point)) + '</p>'
+			+ (point.openingHours ? '<p class="gk-pp-hours">' + escapeHtml(point.openingHours) + '</p>' : '')
+			+ '<p><button type="button" class="btn btn-primary btn-gk-primary btn-xs gk-pp-popup-select" data-point-id="' + escapeHtml(point.id) + '">' + escapeHtml(pickerText('select')) + '</button></p>'
+			+ '</div>';
+	}
+
+	function refreshPickerMarkers(fit) {
+		if (!picker.map) return;
+		picker.mapPoints.forEach(function(point) {
+			if (picker.markers.has(point.id) || point.latitude === null || point.longitude === null) return;
+			const selected = picker.selected && picker.selected.id === point.id;
+			const marker = window.L.marker([point.latitude, point.longitude], { icon: pickerMarkerIcon(selected) })
+				.bindPopup(pickerPopupHtml(point));
+			if (selected) picker.selectedMarkerId = point.id;
+			picker.markers.set(point.id, marker);
+			picker.cluster.addLayer(marker);
+		});
+		if (fit && !picker.fitted) {
+			const listed = picker.points.slice(0, PICKER_LIST_SIZE).filter(function(point) { return point.latitude !== null; });
+			if (listed.length) {
+				picker.fitted = true;
+				picker.map.fitBounds(listed.map(function(point) { return [point.latitude, point.longitude]; }), { padding: [30, 30], maxZoom: 16 });
+			}
+		}
+	}
+
+	function highlightPickerMarker(pointId) {
+		if (!picker.map) return;
+		const previous = picker.markers.get(picker.selectedMarkerId);
+		if (previous) previous.setIcon(pickerMarkerIcon(false));
+		const marker = picker.markers.get(pointId);
+		if (marker) marker.setIcon(pickerMarkerIcon(true));
+		picker.selectedMarkerId = pointId;
+	}
+
+	function openPickerMap() {
+		const $container = $('#terminalMap');
+		$container.show();
+		$('#terminalMapToggle').text(pickerText('hide-map')).attr('aria-expanded', 'true');
+		ensurePickerLeaflet().then(function() {
+			if (picker.map) {
+				picker.map.invalidateSize();
+				return;
+			}
+			const first = picker.points.find(function(point) { return point.latitude !== null; }) || picker.selected;
+			const hasFirst = first && first.latitude !== null;
+			const map = window.L.map($container[0], {
+				center: hasFirst ? [first.latitude, first.longitude] : [52.07, 19.48],
+				zoom: hasFirst ? 14 : 6,
+				scrollWheelZoom: true
+			});
+			window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+				attribution: '&copy; OpenStreetMap contributors',
+				maxZoom: 19,
+				minZoom: 3
+			}).addTo(map);
+			const cluster = window.L.markerClusterGroup({ maxClusterRadius: 60, spiderfyOnMaxZoom: true, showCoverageOnHover: false });
+			map.addLayer(cluster);
+			Object.assign(picker, { map: map, cluster: cluster, markers: new Map(), selectedMarkerId: null, fitted: false });
+			refreshPickerMarkers(true);
+			setTimeout(function() { map.invalidateSize(); }, 100);
+		}).catch(function() {
+			$container.html('<p class="gk-pp-map-error">' + escapeHtml(pickerText('map-error')) + '</p>');
+		});
+	}
+
+	function closePickerMap() {
+		if (picker.map) picker.map.remove();
+		Object.assign(picker, { map: null, cluster: null, markers: new Map(), selectedMarkerId: null, fitted: false });
+		$('#terminalMap').hide().empty();
+		$('#terminalMapToggle').text(pickerText('show-map')).attr('aria-expanded', 'false');
+	}
+
+	function resetPicker() {
+		picker.requestId++;
+		clearTimeout(picker.searchTimer);
+		closePickerMap();
+		Object.assign(picker, { points: [], mapPoints: new Map(), selected: null, loading: false });
+		$('#terminalList').empty();
+		$('#terminalHint, #terminalErrorBox, #terminalLoader').hide();
+		$('#terminalHint').text(pickerText('no-points'));
+		$('#terminalHeading').text(pickerText('nearest'));
+		$('#terminalCrossborderSelect').empty();
+		$('#terminalSaveBtn').prop('disabled', true);
+		const crossborder = pickerIsCrossborder();
+		$('#terminalNearestPicker').toggle(!crossborder);
+		$('#terminalCrossborder').toggle(crossborder);
+	}
+
+	function loadPickerCrossborderPoints() {
+		const requestId = ++picker.requestId;
+		const $select = $('#terminalCrossborderSelect');
+		$select.prop('disabled', true).html('<option value="">' + escapeHtml(pickerText('loading')) + '</option>');
+		const criteria = { addressType: 'crossborder' };
+		// With the sender post code GK sorts the hubs by distance
+		const postCode = pickerPostCode();
+		if (postCode) criteria.postCode = postCode;
+		requestPoints(criteria)
+			.then(function(points) {
+				if (requestId !== picker.requestId) return;
+				picker.points = points;
+				const current = pickerCurrentCode();
+				const preselected = points.find(function(point) { return pickerSameCode(point.id, current); })
+					|| (points.length === 1 ? points[0] : null);
+				const options = points.map(function(point) {
+					const distance = pickerFormatDistance(point.distance);
+					const label = (point.name || point.id) + ' - ' + pickerPointAddress(point) + (distance ? ' (' + distance + ')' : '');
+					return '<option value="' + escapeHtml(point.id) + '">' + escapeHtml(label) + '</option>';
+				});
+				$select.html('<option value="">' + escapeHtml(pickerText('choose')) + '</option>' + options.join(''))
+					.prop('disabled', !points.length);
+				if (!points.length) {
+					$('#terminalHint').text(pickerText('no-crossborder')).show();
+				}
+				picker.selected = preselected;
+				if (preselected) $select.val(preselected.id);
+				$('#terminalSaveBtn').prop('disabled', !picker.selected);
+			})
+			.catch(function(e) {
+				if (requestId !== picker.requestId) return;
+				$select.html('').prop('disabled', true);
+				$('#terminalErrorBox').text((e && e.message) || pickerText('error')).show();
 			});
 	}
 
@@ -5798,40 +6240,75 @@ function renderServicesAndBind() {
 			// Default for existing receiver buttons (they pass data-target).
 			GK.state.terminalTarget = 'inPostReceiverPoint';
 		}
-		// Auto-fill search with address city + postcode
-		const isSenderModal = (GK.state.terminalTarget || '').toLowerCase().indexOf('sender') > -1;
-		const addrModal = isSenderModal ? GK.state.sender : GK.state.receiver;
-		const city = (addrModal && addrModal.city) || '';
-		const postCode = (addrModal && addrModal.postCode) || '';
-		const autoQuery = city && postCode ? city + ', ' + postCode : city || postCode;
-		$('#terminalQuery').val(autoQuery);
-		$('#terminalSelect').html('');
-		$('#terminalErrorBox').hide();
-		if (autoQuery) {
-			$('#terminalHint').hide();
-			fetchTerminals(autoQuery);
+
+		resetPicker();
+		$('#terminalPickerModal').modal('show');
+		if (pickerIsCrossborder()) {
+			loadPickerCrossborderPoints();
+			return;
+		}
+		const addr = pickerAddress();
+		const postCode = pickerPostCode();
+		const city = ((addr.city || '') + '').trim();
+		$('#terminalQuery').val(postCode || city);
+
+		pickerRestoreCurrent(pickerCurrentCode());
+		if (postCode) {
+			// Nearest to the address; a post code GK does not know falls back to the town
+			showPickerPoints(pickerNearest(postCode, city));
+		} else if (city) {
+			showPickerPoints(requestPoints({ filter: city }).then(function(points) { return { points: points, nearest: false }; }));
 		} else {
 			$('#terminalHint').show();
 		}
-		$('#terminalPickerModal').modal('show');
 	});
 
-	// search points — button click or Enter key
+	// search: as you type (debounced), Enter or the button
+	$(document).on('input', '#terminalQuery', function(){
+		const query = $(this).val();
+		clearTimeout(picker.searchTimer);
+		picker.searchTimer = setTimeout(function() { pickerSearch(query); }, PICKER_SEARCH_DEBOUNCE_MS);
+	});
 	$(document).on('click', '#terminalSearchBtn', function(){
-		fetchTerminals($('#terminalQuery').val());
+		clearTimeout(picker.searchTimer);
+		pickerSearch($('#terminalQuery').val());
 	});
 	$(document).on('keydown', '#terminalQuery', function(e){
-		if (e.which === 13) { e.preventDefault(); fetchTerminals($(this).val()); }
+		if (e.which === 13) {
+			e.preventDefault();
+			clearTimeout(picker.searchTimer);
+			pickerSearch($(this).val());
+		}
+	});
+	$(document).on('change', '#terminalList .gk-pp-radio', function(){
+		pickerChoose(pickerFindPoint($(this).val()));
+	});
+	$(document).on('change', '#terminalCrossborderSelect', function(){
+		picker.selected = pickerFindPoint($(this).val() + '');
+		$('#terminalSaveBtn').prop('disabled', !picker.selected);
+	});
+	$(document).on('click', '#terminalMapToggle', function(){
+		if (picker.map || $('#terminalMap').is(':visible')) closePickerMap();
+		else openPickerMap();
+	});
+	$(document).on('click', '#terminalMap .gk-pp-popup-select', function(){
+		pickerChoose(pickerFindPoint($(this).attr('data-point-id') + ''));
+		if (picker.map) picker.map.closePopup();
+	});
+	$(document).on('shown.bs.modal', '#terminalPickerModal', function(){
+		if (picker.map) picker.map.invalidateSize();
+	});
+	$(document).on('hidden.bs.modal', '#terminalPickerModal', function(){
+		picker.requestId++;
+		closePickerMap();
 	});
 
 	// save selected point
 	$(document).on('click', '#terminalSaveBtn', function(){
-		const opt = $('#terminalSelect option:selected');
-		if (!opt.length) return;
-		let data = opt.attr('data-json');
-		try { data = JSON.parse(decodeURIComponent(data)); } catch(e) { data = {}; }
-		const code = data.id || '';
-		const label = (data.city ? data.city + ', ' : '') + (data.address || '');
+		const point = picker.selected;
+		if (!point) return;
+		const code = point.id;
+		const label = (point.city ? point.city + ', ' : '') + (point.address || '');
 		if (!GK.state.additionalInfo) GK.state.additionalInfo = {};
 		const target = GK.state.terminalTarget || 'inPostReceiverPoint';
 		if (target === 'inPostReceiverPoint') {
@@ -5894,6 +6371,11 @@ function renderServicesAndBind() {
 			GK.state.additionalInfo.fedexReceiverPoint = { id: code };
 			GK.state.receiver.terminal = code;
 			$('#fedexReceiverLabel').text('[' + code + '] ' + label);
+		} else if (target === 'genericReceiverPoint') {
+			GK.state.additionalInfo.genericReceiverPoint = { id: code };
+			GK.state.receiver = GK.state.receiver || {};
+			GK.state.receiver.terminal = code;
+			$('#genericReceiverLabel').text('[' + code + '] ' + label);
 		} else if (target === 'fedexSenderPoint') {
 			GK.state.additionalInfo.fedexSenderPoint = { id: code };
 			GK.state.sender = GK.state.sender || {};

@@ -536,21 +536,4 @@ class AdminGlobkurierPlaceOrderController extends ModuleAdminController
 
         return true;
     }
-
-    /**
-     * example URL: index.php?controller=AdminGlobkurierPlaceOrder&ajax=1&action=getAllPickupPoints
-     *
-     * @return bool the returned value is not significant
-     */
-    public function displayAjaxGetAllPickupPoints()
-    {
-        $c = new Globkuriermodule\Common\Config();
-        $gkApiEnv = isset($c->gkApiEnv) ? (int) $c->gkApiEnv : 1;
-        $api = new Globkuriermodule\Common\GlobkurierApi($c->login, $c->password, $c->apiKey, $gkApiEnv);
-
-        $api->cacheInPostPoints();
-        $api->cachePaczkaWRuchuPoints();
-
-        return true;
-    }
 }

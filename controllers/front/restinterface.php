@@ -40,8 +40,6 @@ class GlobkuriermoduleRestinterfaceModuleFrontController extends ModuleFrontCont
     /* @var bool override */
     public $ssl = true;
 
-    private $pathForCachedPoints;
-
     // @Override
     public function init()
     {
@@ -50,7 +48,6 @@ class GlobkuriermoduleRestinterfaceModuleFrontController extends ModuleFrontCont
         parent::init();
 
         $this->authorize();
-        $this->pathForCachedPoints = _PS_MODULE_DIR_ . $this->module->name;
     }
 
     // @Override
@@ -200,6 +197,123 @@ class GlobkuriermoduleRestinterfaceModuleFrontController extends ModuleFrontCont
     }
 
     /**
+     * Pickup points for the checkout widget, fetched server-side with the shop's GK token.
+     * The carrier is identified by its PS id only: carrierName + serviceCode come from the
+     * module's own configuration, never from the browser.
+     *
+     * Params: id_carrier, country_iso, and one of
+     *   mode=nearest + postcode   - nearest points (1 km, 2 km, then 10 km if still empty)
+     *   filter (min. 3 chars)     - text search: post code, city, street, point id
+     *   latitude + longitude      - map view, with distance 1-10 (km)
+     */
+    public function displayAjaxPoints()
+    {
+        $config = new Globkuriermodule\Common\Config();
+        $row = Globkuriermodule\Pickup\PickupCarriers::getRowForCarrier($config, (int) Tools::getValue('id_carrier'));
+        if (!$row) {
+            $this->sendJson(['success' => false, 'message' => 'Unknown carrier', 'points' => []]);
+
+            return true;
+        }
+
+        $countryIso = Tools::strtoupper((string) Tools::getValue('country_iso'));
+        try {
+            /** @var Globkuriermodule $module */
+            $module = $this->module;
+            $countries = $module->getGkCountriesMap($config);
+        } catch (Exception $e) {
+            // GK /countries down while the countries cache is expired: JSON, not a 500
+            Globkuriermodule\Common\Logger::error('GK countries: ' . $e->getMessage());
+            $this->sendJson(['success' => false, 'points' => []]);
+
+            return true;
+        }
+        if (!preg_match('/^[A-Z]{2}$/', $countryIso) || empty($countries[$countryIso])) {
+            // Without countryId GK searches in Poland
+            $this->sendJson(['success' => false, 'message' => 'Unknown country', 'points' => []]);
+
+            return true;
+        }
+        $countryId = (int) $countries[$countryIso];
+
+        $service = new Globkuriermodule\Pickup\PointsService($config);
+        $cod = (bool) $row['cod'];
+        $filter = trim((string) Tools::getValue('filter'));
+        $distance = null;
+
+        if (Tools::getValue('mode') === 'nearest') {
+            $postCode = trim((string) Tools::getValue('postcode'));
+            if ($postCode === '') {
+                $this->sendJson(['success' => true, 'points' => []]);
+
+                return true;
+            }
+            $result = $service->nearest($row, $countryId, Tools::substr($postCode, 0, 16), $cod);
+            $points = $result['points'];
+            $distance = $result['distance'];
+        } elseif (Tools::strlen($filter) >= 3) {
+            $points = $service->search($row, $countryId, ['filter' => Tools::substr($filter, 0, 64)], $cod);
+        } elseif (Tools::getValue('latitude') !== false && Tools::getValue('longitude') !== false) {
+            $distance = max(1, min(10, (int) Tools::getValue('distance')));
+            $points = $service->search($row, $countryId, [
+                'latitude' => (float) Tools::getValue('latitude'),
+                'longitude' => (float) Tools::getValue('longitude'),
+                'distance' => $distance,
+            ], $cod);
+        } else {
+            $this->sendJson(['success' => false, 'message' => 'Missing search criteria', 'points' => []]);
+
+            return true;
+        }
+
+        $this->sendJson(['success' => true, 'points' => $points, 'distance' => $distance]);
+
+        return true;
+    }
+
+    /**
+     * Saves the cart's pickup point for any configured pickup carrier.
+     * Params: id_carrier, point, source (list|search|map)
+     */
+    public function displayAjaxSavePickupPoint()
+    {
+        $point = trim((string) Tools::getValue('point'));
+        if ($point === '' || Tools::strlen($point) > 64) {
+            $this->sendJson(['success' => false, 'message' => $this->module->l('No pickup point given', 'restinterface')]);
+
+            return true;
+        }
+
+        $config = new Globkuriermodule\Common\Config();
+        $row = Globkuriermodule\Pickup\PickupCarriers::getRowForCarrier($config, (int) Tools::getValue('id_carrier'));
+        if (!$row) {
+            $this->sendJson(['success' => false, 'message' => 'Unknown carrier']);
+
+            return true;
+        }
+
+        $source = (string) Tools::getValue('source');
+        if (!in_array($source, ['list', 'search', 'map'], true)) {
+            $source = null;
+        }
+
+        $terminalPickup = new Globkuriermodule\TerminalPickup\TerminalPickupManager();
+        $saved = $terminalPickup->setPickup($this->id_cart, $row['type'], $point, $source);
+        $this->sendJson(['success' => $saved, 'message' => $saved ? '' : 'Save failed', 'type' => $row['type']]);
+
+        return true;
+    }
+
+    /**
+     * @param array $data
+     */
+    private function sendJson(array $data): void
+    {
+        header('Content-Type: application/json');
+        echo json_encode($data);
+    }
+
+    /**
      * Removes the entry for the selected InPost pickup point
      *
      * @deprecated use displayAjaxDeletePickupPoint instead
@@ -221,41 +335,6 @@ class GlobkuriermoduleRestinterfaceModuleFrontController extends ModuleFrontCont
         ];
         $terminalPickup = new Globkuriermodule\TerminalPickup\TerminalPickupManager();
         $terminalPickup->deletePickup($this->id_cart);
-        header('Content-Type: application/json');
-        echo json_encode($responseData);
-
-        return true;
-    }
-
-    /**
-     * @return bool
-     */
-    public function displayAjaxCachedTerminalPoints()
-    {
-        $rawCode = (string) Tools::getValue('serviceCode');
-        $serviceCode = preg_match('/^[a-zA-Z0-9_-]{1,64}$/', $rawCode) ? $rawCode : '';
-        if (empty($serviceCode)) {
-            echo json_encode(['success' => false, 'message' => 'Invalid serviceCode', 'data' => []]);
-
-            return true;
-        }
-        // basename() on top of the already-whitelisted $serviceCode is redundant in
-        // practice (the regex above only allows [a-zA-Z0-9_-]) but makes the
-        // path-traversal mitigation unambiguous to static analyzers scanning this sink.
-        $fileContent = Tools::file_get_contents($this->pathForCachedPoints . '/' . basename($serviceCode) . '.json');
-        if ($fileContent == false) {
-            $responseData = [
-                'success' => false,
-                'message' => 'Cannot find cached terminals from: ' . $this->pathForCachedPoints . '/' . $serviceCode . '.json',
-                'data' => [],
-            ];
-        } else {
-            $responseData = [
-                'success' => true,
-                'message' => '',
-                'data' => json_decode($fileContent, true),
-            ];
-        }
         header('Content-Type: application/json');
         echo json_encode($responseData);
 

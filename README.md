@@ -1,8 +1,8 @@
 # GlobKurier Shipping Module for PrestaShop
 
 [![Latest stable release](https://img.shields.io/github/v/release/velesan/prestashop-module?labelColor=green&label=Latest%20release)](https://github.com/velesan/prestashop-module/releases)
-![Supported PrestaShop Version](https://img.shields.io/badge/Prestashop-%3E%3D1.7.9.0-gray?labelColor=DF0067&logo=prestashop)
-![Supported PHP Version](https://img.shields.io/badge/PHP-%3E=7.4-B0B3D6?labelColor=white&logo=php)
+![Supported PrestaShop Version](https://img.shields.io/badge/Prestashop-%3E%3D1.7.7-gray?labelColor=DF0067&logo=prestashop)
+![Supported PHP Version](https://img.shields.io/badge/PHP-%3E=7.1-B0B3D6?labelColor=white&logo=php)
 
 The **GlobKurier Shipping Module** is a certified integration that fully complies with PrestaShop’s development standards and successfully passes validation at [validator.prestashop.com](https://validator.prestashop.com).
 
@@ -21,8 +21,8 @@ With this plugin, merchants can easily connect their PrestaShop store to GlobKur
 
 ## Compatibility
 
-- **PrestaShop**: Version 1.6 and above (optimized for 1.7.9.0+)
-- **PHP**: Version 7.4 or higher
+- **PrestaShop**: 1.7.7 or newer, 8.x, 9.x
+- **PHP**: 7.1 or newer (as supported by your PrestaShop version)
 
 ## Installation
 

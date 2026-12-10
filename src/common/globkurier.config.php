@@ -108,6 +108,15 @@ class Config
 
     public $globboxEnabled;
 
+    /**
+     * Pickup point carriers: PS carrier (id_reference) -> GK carrierName + serviceCode,
+     * see Globkuriermodule\Pickup\PickupCarriers. Null until the 3.7.0 upgrade migrated
+     * the old fixed-carrier settings above (*Enabled / *Carrier), which are kept only for that.
+     *
+     * @var array|null
+     */
+    public $pickupCarriers;
+
     public $login;
 
     public $password;
@@ -203,6 +212,10 @@ class Config
                 // Keep existing password when submitted empty (user left field blank)
                 if ($key === 'password' && $v === '') {
                     continue;
+                }
+                if ($key === 'pickupCarriers') {
+                    // Posted by the config page as one JSON list
+                    $v = \Globkuriermodule\Pickup\PickupCarriers::sanitize(\Globkuriermodule\Pickup\PickupCarriers::decodePosted($v));
                 }
                 $this->$key = $v;
             }

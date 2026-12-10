@@ -87,17 +87,6 @@
 			$('#servicesModal').modal('hide');
 		});
 
-		$(document).on('click', '#updateCacheBtn', function() {
-			const $btn = $(this);
-			const url = $btn.data('url');
-			$btn.prop('disabled', true);
-			$('#cacheLoading').show();
-			fetch(url)
-				.finally(function() {
-					$btn.prop('disabled', false);
-					$('#cacheLoading').hide();
-				});
-		});
 	}
 
 	$(bindEvents);
@@ -785,4 +774,166 @@
 	};
 
 	$(function () { GkTmpl.init(); });
+})();
+
+/* ─────────────────────────────────────────
+   PICKUP POINT CARRIERS
+   PS carrier -> GK carrierName + serviceCode rows, posted as one JSON field
+───────────────────────────────────────── */
+(() => {
+	'use strict';
+
+	// Service code that searches each carrier's pickup point network; preselected for a
+	// new row. Packeta is reached only through "Globkurier Crossborder" + PACKETA_POINT.
+	const RECOMMENDED_SERVICE_CODES = {
+		'Globkurier Crossborder': 'PACKETA_POINT',
+		'DPD': 'PICKUP',
+		'DHL PARCEL CONNECT OOH': 'EK',
+		'POST NORD DIRECT LINK': 'PUDO',
+	};
+
+	// GK carrier names that don't tell the merchant which network they are. The option value
+	// stays the GK carrierName; only the label changes.
+	// Keys in lower case: GK spells the name differently between environments
+	// ("Globkurier Crossborder" / "Globkurier CrossBorder").
+	const CARRIER_LABELS = {
+		'globkurier crossborder': 'Packeta (Crossborder)',
+	};
+	const carrierLabel = (name) => CARRIER_LABELS[String(name).toLowerCase()] || name;
+
+	const escapeHtml = (value) => String(value === null || value === undefined ? '' : value)
+		.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+		.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+	const readJson = (el, attr, fallback) => {
+		try {
+			const parsed = JSON.parse(el.getAttribute(attr) || '');
+			return parsed === null || parsed === undefined ? fallback : parsed;
+		} catch (e) {
+			return fallback;
+		}
+	};
+
+	function initPickupCarriers() {
+		const dataEl = document.getElementById('gk-pickup-carriers-data');
+		const list = document.getElementById('gk-pickup-carriers');
+		const hidden = document.getElementById('config_pickupCarriers');
+		if (!dataEl || !list || !hidden) {
+			return;
+		}
+
+		const rows = readJson(dataEl, 'data-json', []);
+		const gkCarriers = readJson(dataEl, 'data-gk-carriers', []);
+		const psCarriers = readJson(dataEl, 'data-ps-carriers', []);
+		const i18n = {
+			none: list.getAttribute('data-i18n-none') || '-- None --',
+			anyService: list.getAttribute('data-i18n-any-service') || '(no service code)',
+			remove: list.getAttribute('data-i18n-remove') || 'Remove',
+			inactive: list.getAttribute('data-i18n-inactive') || 'inactive',
+		};
+
+		const gkCarrierByName = new Map(gkCarriers.map((carrier) => [carrier.carrierName, carrier]));
+
+		const psCarrierOptions = (selected) => [`<option value="0">${escapeHtml(i18n.none)}</option>`]
+			.concat(psCarriers.map((carrier) => {
+				const label = carrier.active ? carrier.name : `${carrier.name} (${i18n.inactive})`;
+				const isSelected = Number(carrier.reference) === Number(selected) ? ' selected' : '';
+				return `<option value="${escapeHtml(carrier.reference)}"${isSelected}>${escapeHtml(label)}</option>`;
+			}))
+			.join('');
+
+		const gkCarrierOptions = (selected) => {
+			const names = gkCarriers.map((carrier) => carrier.carrierName);
+			// A configured carrier GK no longer lists (or a migrated legacy name) stays selectable
+			if (selected && !names.includes(selected)) {
+				names.unshift(selected);
+			}
+			return [`<option value="">${escapeHtml(i18n.none)}</option>`]
+				.concat(names.map((name) => `<option value="${escapeHtml(name)}"${name === selected ? ' selected' : ''}>${escapeHtml(carrierLabel(name))}</option>`))
+				.join('');
+		};
+
+		const serviceCodeOptions = (carrierName, selected) => {
+			const carrier = gkCarrierByName.get(carrierName);
+			const codes = carrier ? carrier.serviceCodes.slice() : [];
+			if (selected && !codes.includes(selected)) {
+				codes.unshift(selected);
+			}
+			const recommended = RECOMMENDED_SERVICE_CODES[carrierName];
+			// Recommended pickup point code first, the rest as GK lists them
+			codes.sort((a, b) => (b === recommended) - (a === recommended));
+			return [`<option value="">${escapeHtml(i18n.anyService)}</option>`]
+				.concat(codes.map((code) => `<option value="${escapeHtml(code)}"${code === selected ? ' selected' : ''}>${escapeHtml(code)}</option>`))
+				.join('');
+		};
+
+		const addRow = (row = {}) => {
+			const item = document.createElement('div');
+			item.className = 'gk-pickup-carrier-row';
+			item.dataset.type = row.type || '';
+			item.innerHTML = `
+				<select class="form-control gk-pc-reference">${psCarrierOptions(row.reference)}</select>
+				<select class="form-control gk-pc-carrier">${gkCarrierOptions(row.carrierName || '')}</select>
+				<select class="form-control gk-pc-service">${serviceCodeOptions(row.carrierName || '', row.serviceCode || '')}</select>
+				<label class="gk-pc-cod"><input type="checkbox" class="gk-pc-cod-input"${row.cod ? ' checked' : ''}></label>
+				<button type="button" class="btn btn-link gk-pc-remove" title="${escapeHtml(i18n.remove)}"><i class="icon-trash"></i></button>`;
+			list.appendChild(item);
+			toggleEmpty();
+		};
+
+		const toggleEmpty = () => {
+			const empty = document.getElementById('gk-pickup-carriers-empty');
+			if (empty) {
+				empty.style.display = list.children.length ? 'none' : '';
+			}
+		};
+
+		const serialize = () => {
+			const data = Array.from(list.querySelectorAll('.gk-pickup-carrier-row'))
+				.map((item) => ({
+					reference: Number(item.querySelector('.gk-pc-reference').value),
+					carrierName: item.querySelector('.gk-pc-carrier').value,
+					serviceCode: item.querySelector('.gk-pc-service').value,
+					cod: item.querySelector('.gk-pc-cod-input').checked,
+					type: item.dataset.type || '',
+				}))
+				.filter((row) => row.reference > 0 && row.carrierName !== '');
+			// URL-encoded: Tools::getValue() strips backslashes, which would break the JSON
+			hidden.value = encodeURIComponent(JSON.stringify(data));
+		};
+
+		list.addEventListener('change', (e) => {
+			const item = e.target.closest('.gk-pickup-carrier-row');
+			if (!item || !e.target.classList.contains('gk-pc-carrier')) {
+				return;
+			}
+			const carrierName = e.target.value;
+			item.querySelector('.gk-pc-service').innerHTML =
+				serviceCodeOptions(carrierName, RECOMMENDED_SERVICE_CODES[carrierName] || '');
+		});
+
+		list.addEventListener('click', (e) => {
+			const button = e.target.closest('.gk-pc-remove');
+			if (!button) {
+				return;
+			}
+			button.closest('.gk-pickup-carrier-row').remove();
+			toggleEmpty();
+		});
+
+		const addButton = document.getElementById('gk-pickup-carrier-add');
+		if (addButton) {
+			addButton.addEventListener('click', () => addRow());
+		}
+
+		const form = hidden.form || document.getElementById('gk-config-form');
+		if (form) {
+			form.addEventListener('submit', serialize);
+		}
+
+		rows.forEach((row) => addRow(row));
+		serialize();
+	}
+
+	$(initPickupCarriers);
 })();
