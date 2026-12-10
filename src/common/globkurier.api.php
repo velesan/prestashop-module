@@ -51,8 +51,6 @@ class GlobkurierApi
     /** @var string */
     private $token;
 
-    /** @var string */
-
     public function __construct($login = null, $password = null, $apiKey = null, $env = 1)
     {
         $this->login = $login;
