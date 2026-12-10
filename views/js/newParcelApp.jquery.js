@@ -139,7 +139,9 @@ function setProcessing(on) {
 		// (insurance / declared value amount inputs live in the value-range addon
 		// groups and are managed by renderAddonsList()/applyValueRangeFilter())
 		const receiverIso = (s.receiver && s.receiver.country && (s.receiver.country.isoCode || s.receiver.country.code || s.receiver.country.iso)) || (window.InitialValues && window.InitialValues.receiver && window.InitialValues.receiver.countryCode) || null;
-		const isInternational = receiverIso && (receiverIso.toUpperCase() !== 'PL');
+		// Also on a domestic route when GK asks for it (customRequiredFields.purpose)
+		const isInternational = (receiverIso && (receiverIso.toUpperCase() !== 'PL'))
+			|| !!(s.customRequired && s.customRequired.purpose === true);
 		$('#purposeGroup').toggle(!!isInternational);
 		if (!isInternational) {
 			$('#purposeSelect').val('');
@@ -568,14 +570,11 @@ function showOrderErrors(obj, generalMessages) {
 
 		});
 
-		// Add international shipment fields (like Angular)
-		if (data.senderAddress.countryId !== data.receiverAddress.countryId) {
-			if (s.additionalInfo && s.additionalInfo.declaredValue) {
-				data.declaredValue = s.additionalInfo.declaredValue;
-			}
-			if (s.additionalInfo && s.additionalInfo.purpose) {
-				data.purpose = s.additionalInfo.purpose;
-			}
+		// purpose: international shipments, and any route GK asks it for (customRequiredFields)
+		const purposeRequired = !!(GK.state.customRequired && GK.state.customRequired.purpose === true);
+		if ((data.senderAddress.countryId !== data.receiverAddress.countryId || purposeRequired)
+			&& s.additionalInfo && s.additionalInfo.purpose) {
+			data.purpose = s.additionalInfo.purpose;
 		}
 
 		// Add the customs section only when GET /customs/config actually returned
@@ -1029,17 +1028,21 @@ function showOrderErrors(obj, generalMessages) {
 			}
 		}
 
-		// Validate international shipment fields
-		if (GK.state.sender && GK.state.sender.country && GK.state.receiver && GK.state.receiver.country &&
-			GK.state.sender.country.id !== GK.state.receiver.country.id) {
-			if (!GK.state.additionalInfo || !GK.state.additionalInfo.purpose) {
-				showOrderErrors({ purpose: 'Purpose is required for international shipments' });
-				return;
-			}
-			if (!GK.state.additionalInfo || !GK.state.additionalInfo.declaredValue) {
-				showOrderErrors({ declaredValue: 'Declared value is required for international shipments' });
-				return;
-			}
+		// purpose and declared value only when GK requires them (customRequiredFields) - not for
+		// every international route: e.g. PL -> CZ inside the EU needs neither
+		const required = GK.state.customRequired || {};
+		const info = GK.state.additionalInfo || {};
+		if (required.purpose === true && !info.purpose) {
+			showOrderErrors({ purpose: 'Purpose is required for this shipment' });
+			return;
+		}
+		// With a customs declaration GK takes the declared value from it
+		const declaredValueAddon = (GK.state.serviceOptions || []).some(function(o) { return o.category === 'DECLARED_VALUE'; });
+		if ((required.declaredValue === true || declaredValueAddon) && !isCustomsActive()
+			&& !(parseFloat(String(info.declaredValue || '').replace(',', '.')) >= 1)) {
+			// GK accepts 1 or more
+			showOrderErrors({ declaredValue: 'Declared value is required for this shipment (min. 1)' });
+			return;
 		}
 
 		// Block placing the order while a customs declaration is required (this route
@@ -3748,13 +3751,8 @@ function resolveReceiverCalcState(countryId) {
 				// to show the same field, not the only one (see the comment where
 				// groupsHtml builds this block).
 				if (json.declaredValue) {
+					// Left empty for the merchant: GK rejects 0 (minimum 1)
 					$('.gk-value-addon-group[data-group="DECLARED_VALUE"]').show();
-					// Initialize declaredValue with default value if not set
-					if (!GK.state.additionalInfo || !GK.state.additionalInfo.declaredValue) {
-						GK.state.additionalInfo = GK.state.additionalInfo || {};
-						GK.state.additionalInfo.declaredValue = '0'; // Default value
-						$('#declaredValueInput').val('0');
-					}
 				}
 				if (json.purpose) {
 					$('#purposeGroup').show();

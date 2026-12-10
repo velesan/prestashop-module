@@ -7,6 +7,7 @@
 + Shipment form: a cross-border sending point is chosen from a list of GlobKurier hubs
 + Shipment form: receiver point picker for every point carrier, Packeta included; the point picked in the cart is preselected
 + Fixed: Irish Eircodes with a space found points across the whole city instead of the nearest
++ Fixed: the shipment form required a declared value and purpose for every international shipment (e.g. Poland to Czechia) and prefilled the declared value with 0; now only when GlobKurier requires them, with a minimum of 1
 + Local pickup point files (PACZKOMAT.json, PACZKA_W_RUCHU.json) and the "Update pickup points cache" button removed: points are always fetched live from GlobKurier (old files deleted on upgrade)
 + Requires PrestaShop 1.7.7 or newer (PrestaShop 1.6 checkout widget removed)
 
