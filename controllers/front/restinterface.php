@@ -218,7 +218,9 @@ class GlobkuriermoduleRestinterfaceModuleFrontController extends ModuleFrontCont
 
         $countryIso = Tools::strtoupper((string) Tools::getValue('country_iso'));
         try {
-            $countries = $this->module->getGkCountriesMap($config);
+            /** @var Globkuriermodule $module */
+            $module = $this->module;
+            $countries = $module->getGkCountriesMap($config);
         } catch (Exception $e) {
             // GK /countries down while the countries cache is expired: JSON, not a 500
             Globkuriermodule\Common\Logger::error('GK countries: ' . $e->getMessage());

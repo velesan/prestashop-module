@@ -48,7 +48,7 @@ class GlobkurierApi
     /** @var int user id in globkurier.pl */
     private $clientId;
 
-    /** @var string */
+    /** @var string|null */
     private $token;
 
     public function __construct($login = null, $password = null, $apiKey = null, $env = 1)
