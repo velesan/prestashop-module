@@ -75,6 +75,13 @@ class AdminGlobkurierPlaceOrderController extends ModuleAdminController
 
         $lang = new Language((int) $this->context->cookie->id_lang);
 
+        // Billing currency of the GK account: the form quotes in it (x-currency), so the
+        // order is created and invoiced in the currency it was priced in
+        $accountProfile = Globkuriermodule\Common\AccountCurrency::getProfile($api);
+        $currencyPrecisions = Globkuriermodule\Common\AccountCurrency::getPrecisions(
+            Globkuriermodule\Common\AccountCurrency::getCurrencies($api)
+        );
+
         $tmgrAll = new Globkuriermodule\Template\TemplateManager();
         $allTemplatesArr = [];
         foreach ($tmgrAll->getAll() as $tmpl) {
@@ -97,6 +104,8 @@ class AdminGlobkurierPlaceOrderController extends ModuleAdminController
             'gk_all_templates_json' => json_encode($allTemplatesArr, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP),
             'gkTradeDocsI18nTpl' => _PS_MODULE_DIR_ . 'globkuriermodule/views/templates/admin/trade_documents_i18n.tpl',
             'gkTradeDocsUrl' => $this->link->getAdminLink('AdminGlobkurierHistory'),
+            'gkAccountCurrency' => $accountProfile ? $accountProfile['currency'] : '',
+            'gkCurrencyPrecisionsJson' => json_encode($currencyPrecisions, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP),
         ]);
 
         if (Tools::getValue('order_id')) {
@@ -533,6 +542,23 @@ class AdminGlobkurierPlaceOrderController extends ModuleAdminController
         }
         header('Content-Type: application/json');
         echo json_encode(['success' => $success]);
+
+        return true;
+    }
+
+    /**
+     * Fresh billing currency of the GK account (no cache, logs in again on 401), checked
+     * right before POST /order: an order is only created in the currency it was quoted in.
+     */
+    public function displayAjaxAccountCurrency()
+    {
+        $c = new Globkuriermodule\Common\Config();
+        $gkApiEnv = isset($c->gkApiEnv) ? (int) $c->gkApiEnv : 1;
+        $api = new Globkuriermodule\Common\GlobkurierApi($c->login, $c->password, $c->apiKey, $gkApiEnv);
+        $currency = Globkuriermodule\Common\AccountCurrency::getCurrency($api, true);
+
+        header('Content-Type: application/json');
+        echo json_encode(['success' => $currency !== null, 'currency' => $currency]);
 
         return true;
     }

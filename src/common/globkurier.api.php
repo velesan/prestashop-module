@@ -51,6 +51,17 @@ class GlobkurierApi
     /** @var string|null */
     private $token;
 
+    /**
+     * Currency sent as x-currency with every request (null: none, GK then prices in PLN
+     * and creates orders in the account currency). Only GK's supported currencies.
+     *
+     * @var string|null
+     */
+    private $currency;
+
+    /** Currencies GK accepts in x-currency - any other value is a 400 */
+    public const CURRENCIES = ['PLN', 'EUR', 'USD', 'GBP', 'CZK', 'HUF', 'RON', 'RUB'];
+
     public function __construct($login = null, $password = null, $apiKey = null, $env = 1)
     {
         $this->login = $login;
@@ -62,6 +73,43 @@ class GlobkurierApi
     public function getBaseApiUrl()
     {
         return $this->baseApiUrl;
+    }
+
+    /**
+     * Upper-cased currency when GK accepts it in x-currency, else null.
+     *
+     * @param mixed $currency
+     *
+     * @return string|null
+     */
+    public static function normalizeCurrency($currency)
+    {
+        $currency = strtoupper(trim((string) $currency));
+
+        return in_array($currency, self::CURRENCIES, true) ? $currency : null;
+    }
+
+    /**
+     * Sets the x-currency of the following requests; null (or an unsupported currency)
+     * sends none.
+     *
+     * @param string|null $currency
+     *
+     * @return $this
+     */
+    public function setCurrency($currency)
+    {
+        $this->currency = self::normalizeCurrency($currency);
+
+        return $this;
+    }
+
+    /**
+     * @return string|null
+     */
+    public function getCurrency()
+    {
+        return $this->currency;
     }
 
     /**
@@ -201,6 +249,9 @@ class GlobkurierApi
 
         if ($token) {
             $headers[] = 'x-auth-token: ' . $token;
+        }
+        if ($this->currency) {
+            $headers[] = 'x-currency: ' . $this->currency;
         }
 
         curl_setopt($curl, CURLOPT_HTTPHEADER, $headers);
@@ -347,7 +398,8 @@ class GlobkurierApi
     }
 
     /**
-     * Fetches account stats, including the pre-paid balance (prepaidBalance.value/currency).
+     * Fetches account stats, including the pre-paid balance: prepaidBalance.values[] (one
+     * entry per currency, the x-currency one first) or, from older GK, value/currency.
      *
      * @return array
      */
@@ -356,6 +408,57 @@ class GlobkurierApi
         $url = $this->baseApiUrl . 'user/stats';
 
         return $this->sendJSONRequest($url, $this->token, [], 'GET');
+    }
+
+    /**
+     * GET /user/profile - currency (the account's billing currency, whatever x-currency
+     * says) and role(s); logs in again on 401/403.
+     *
+     * @return array see request()
+     *
+     * @throws \Exception when the login itself fails or the request cannot be sent
+     */
+    public function getProfile()
+    {
+        return $this->request('GET', 'user/profile');
+    }
+
+    /**
+     * GET /currencies (public): {currencies: [{currency, name, precision}]}.
+     *
+     * @return array see request()
+     *
+     * @throws \Exception when the request cannot be sent
+     */
+    public function getCurrencies()
+    {
+        return $this->requestAsGuest('GET', 'currencies');
+    }
+
+    /**
+     * PATCH /user/currency - changes the billing currency of the WHOLE GK account (GK
+     * panel and every integration) to the one sent in x-currency.
+     *
+     * @param string $currency
+     *
+     * @return array see request()
+     *
+     * @throws \Exception when the login itself fails or the request cannot be sent
+     */
+    public function setAccountCurrency($currency)
+    {
+        $previous = $this->currency;
+        $this->currency = self::normalizeCurrency($currency);
+        if (!$this->currency) {
+            $this->currency = $previous;
+
+            throw new \Exception('Unsupported currency');
+        }
+        try {
+            return $this->request('PATCH', 'user/currency');
+        } finally {
+            $this->currency = $previous;
+        }
     }
 
     /**
@@ -502,6 +605,9 @@ class GlobkurierApi
         $headers = ['accept-language: ' . ($lang === 'pl' ? 'pl' : 'en')];
         if ($this->token) {
             $headers[] = 'x-auth-token: ' . $this->token;
+        }
+        if ($this->currency) {
+            $headers[] = 'x-currency: ' . $this->currency;
         }
 
         $curl = curl_init($url);

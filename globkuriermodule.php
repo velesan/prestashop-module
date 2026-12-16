@@ -55,7 +55,7 @@ class Globkuriermodule extends Module
     {
         $this->name = 'globkuriermodule';
         $this->tab = 'shipping_logistics';
-        $this->version = '3.7.0';
+        $this->version = '3.8.0';
         $this->author = 'GlobKurier.pl';
         $this->need_instance = 0;
         $this->bootstrap = true;
@@ -250,6 +250,7 @@ class Globkuriermodule extends Module
         $latestVersion = null;
         $currentPaymentId = 0;
         $gkPrepaidBalance = null;
+        $gkCurrency = null;
 
         $gkPointCarriers = [];
         if ($gkIsAuthenticated) {
@@ -262,14 +263,10 @@ class Globkuriermodule extends Module
             // Default payment type here means how the merchant settles shipping costs
             // with GlobKurier (pre-paid balance vs. deferred collective invoice) — not
             // the per-shipment payment methods shown on the order form. So we show the
-            // account's actual pre-paid balance right next to that choice.
-            try {
-                $stats = $api->getUserStats();
-                if (isset($stats['prepaidBalance']['value'])) {
-                    $gkPrepaidBalance = $stats['prepaidBalance']['value'] . ' ' . $stats['prepaidBalance']['currency'];
-                }
-            } catch (Exception $e) {
-            }
+            // account's actual pre-paid balance right next to that choice, in the
+            // account's billing currency (other currencies listed separately).
+            $gkCurrency = $this->getCurrencySettings($api);
+            $gkPrepaidBalance = $gkCurrency['balanceText'];
         }
 
         $gkTemplatesArr = [];
@@ -301,6 +298,12 @@ class Globkuriermodule extends Module
             'gk_githubReleaseUrl' => 'https://github.com/velesan/prestashop-module/releases/latest',
             'gk_currentPaymentId' => $currentPaymentId,
             'gk_prepaidBalance' => $gkPrepaidBalance,
+            'gk_currency' => $gkCurrency,
+            'gk_currency_json' => $gkCurrency ? json_encode([
+                'accountCurrency' => $gkCurrency['accountCurrency'],
+                'balances' => $gkCurrency['balances'],
+                'precisions' => $gkCurrency['precisions'],
+            ], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) : '',
             // HEX flags neutralize <, >, ', ", & so this is safe to output as-is inside
             // a script tag in the template, without disabling Smarty's escaping there.
             'gk_templates_json' => json_encode($gkTemplatesArr, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP),
@@ -340,6 +343,129 @@ class Globkuriermodule extends Module
      *
      * @param string $action
      */
+    /**
+     * Headers of a direct GK call with amounts: x-currency = the account's billing currency
+     * (without it GK prices in PLN).
+     *
+     * @param Globkuriermodule\Common\GlobkurierApi $api
+     * @param string|null $token
+     *
+     * @return array
+     */
+    private function getGkMoneyHeaders($api, $token)
+    {
+        $headers = ['x-auth-token: ' . $token, 'accept-language: pl'];
+        $currency = Globkuriermodule\Common\AccountCurrency::getCurrency($api);
+        if ($currency) {
+            $headers[] = 'x-currency: ' . $currency;
+        }
+
+        return $headers;
+    }
+
+    /**
+     * Data of the "Billing currency" settings: account currency (fresh), GK's currencies,
+     * subaccount flag and the pre-paid balance per currency.
+     *
+     * @param Globkuriermodule\Common\GlobkurierApi $api
+     *
+     * @return array
+     */
+    private function getCurrencySettings($api)
+    {
+        $profile = Globkuriermodule\Common\AccountCurrency::getProfile($api, true);
+        $currencies = Globkuriermodule\Common\AccountCurrency::getCurrencies($api);
+        $precisions = Globkuriermodule\Common\AccountCurrency::getPrecisions($currencies);
+        $accountCurrency = $profile ? $profile['currency'] : null;
+        $balances = Globkuriermodule\Common\AccountCurrency::getPrepaidBalances($api, $accountCurrency);
+
+        $balanceText = null;
+        if ($balances !== null) {
+            // Older GK (one value) names its currency; a missing currency means 0
+            $shownCurrency = $accountCurrency ?: (string) key($balances);
+            if ($shownCurrency !== '') {
+                $balanceText = $this->formatGkAmount(
+                    isset($balances[$shownCurrency]) ? $balances[$shownCurrency] : 0,
+                    $shownCurrency,
+                    $precisions
+                );
+            }
+        }
+
+        return [
+            'accountCurrency' => $accountCurrency,
+            'subAccount' => $profile ? (bool) $profile['subAccount'] : false,
+            'currencies' => $currencies,
+            'precisions' => $precisions,
+            'balances' => $balances === null ? null : (object) $balances,
+            'balanceText' => $balanceText,
+        ];
+    }
+
+    /**
+     * @param float $amount
+     * @param string $currency
+     * @param array $precisions
+     *
+     * @return string
+     */
+    private function formatGkAmount($amount, $currency, array $precisions)
+    {
+        $decimals = isset($precisions[$currency]) ? (int) $precisions[$currency] : 2;
+
+        return number_format((float) $amount, $decimals, ',', ' ') . ' ' . $currency;
+    }
+
+    /**
+     * PATCH /user/currency for the whole GK account, then the fresh balance. A subaccount
+     * may not change it (its main account does).
+     */
+    private function ajaxSetAccountCurrency()
+    {
+        $config = new Config();
+        $gkApiEnv = isset($config->gkApiEnv) ? (int) $config->gkApiEnv : 1;
+        $api = new Globkuriermodule\Common\GlobkurierApi($config->login, $config->password, $config->apiKey, $gkApiEnv);
+        $currency = Globkuriermodule\Common\GlobkurierApi::normalizeCurrency(Tools::getValue('currency'));
+        if (!$currency) {
+            echo json_encode(['success' => false, 'error' => $this->l('Choose one of the listed currencies.')]);
+
+            return;
+        }
+
+        $profile = Globkuriermodule\Common\AccountCurrency::getProfile($api, true);
+        if (!$profile) {
+            echo json_encode(['success' => false, 'error' => $this->l('We could not read your Globkurier account. Please try again in a moment.')]);
+
+            return;
+        }
+        if ($profile['subAccount']) {
+            echo json_encode(['success' => false, 'error' => $this->l('The billing currency is changed by the owner of the main Globkurier account.')]);
+
+            return;
+        }
+
+        if ($profile['currency'] !== $currency) {
+            $response = $api->setAccountCurrency($currency);
+            if ($response['code'] < 200 || $response['code'] > 299) {
+                $body = is_array($response['json']) ? $response['json'] : [];
+                $message = isset($body['message']) && is_string($body['message']) ? $body['message']
+                    : (isset($body['general'][0]) && is_string($body['general'][0]) ? $body['general'][0] : 'HTTP ' . $response['code']);
+                Globkuriermodule\Common\Logger::error('GK currency change to ' . $currency . ': ' . $message);
+                echo json_encode(['success' => false, 'error' => $this->l('Globkurier did not change the currency:') . ' ' . $message]);
+
+                return;
+            }
+        }
+
+        Globkuriermodule\Common\AccountCurrency::forget($api);
+        $settings = $this->getCurrencySettings($api);
+        echo json_encode([
+            'success' => true,
+            'accountCurrency' => $settings['accountCurrency'],
+            'balances' => $settings['balances'],
+        ]);
+    }
+
     private function handleTemplateAjax($action)
     {
         header('Content-Type: application/json; charset=utf-8');
@@ -453,6 +579,10 @@ class Globkuriermodule extends Module
                     ]);
                     break;
 
+                case 'setAccountCurrency':
+                    $this->ajaxSetAccountCurrency();
+                    break;
+
                 case 'syncTemplates':
                     $config = new Config();
                     $gkApiEnvSync = isset($config->gkApiEnv) ? (int) $config->gkApiEnv : 1;
@@ -511,7 +641,7 @@ class Globkuriermodule extends Module
                     }
                     $ch = curl_init($api->getBaseApiUrl() . 'products?' . $params);
                     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-                    curl_setopt($ch, CURLOPT_HTTPHEADER, ['x-auth-token: ' . $token, 'accept-language: pl']);
+                    curl_setopt($ch, CURLOPT_HTTPHEADER, $this->getGkMoneyHeaders($api, $token));
                     $resp = curl_exec($ch);
                     curl_close($ch);
                     $data = $resp ? json_decode($resp, true) : [];
@@ -522,7 +652,9 @@ class Globkuriermodule extends Module
                                 'id' => $p['id'],
                                 'name' => $p['name'],
                                 'carrierName' => $p['carrierName'],
-                                'price' => isset($p['netPrice']) ? $p['netPrice'] : '',
+                                'price' => isset($p['netPrice'])
+                                    ? $p['netPrice'] . (isset($p['currency']) ? ' ' . $p['currency'] : '')
+                                    : '',
                             ];
                         }
                     }
@@ -557,7 +689,7 @@ class Globkuriermodule extends Module
                     ]);
                     $ch = curl_init($api->getBaseApiUrl() . 'product/addons?' . $params);
                     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-                    curl_setopt($ch, CURLOPT_HTTPHEADER, ['x-auth-token: ' . $token, 'accept-language: pl']);
+                    curl_setopt($ch, CURLOPT_HTTPHEADER, $this->getGkMoneyHeaders($api, $token));
                     $resp = curl_exec($ch);
                     $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
                     curl_close($ch);

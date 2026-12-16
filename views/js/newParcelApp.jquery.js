@@ -816,12 +816,7 @@ function showOrderErrors(obj, generalMessages) {
 	// since this admin form recalculates price on nearly every keystroke and a hard
 	// gate would make the whole form feel sluggish.
 	function postOrderValidate(payload) {
-		const token = window.InitialValues && window.InitialValues.token;
-		const headers = {
-			'Content-Type': 'application/json',
-			'accept-language': (window.InitialValues && window.InitialValues.isoCode === 'pl') ? 'pl' : 'en',
-			'x-auth-token': token || ''
-		};
+		const headers = buildMoneyHeaders({ 'Content-Type': 'application/json', 'x-auth-token': '' });
 		return fetch(gkApiBase() + 'order/validate', {
 			method: 'POST',
 			headers: headers,
@@ -854,12 +849,7 @@ function showOrderErrors(obj, generalMessages) {
 		_fullValidateDebounceTimer = setTimeout(function() {
 			if (_fullValidateAbortController) { _fullValidateAbortController.abort(); }
 			_fullValidateAbortController = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-			const token = window.InitialValues && window.InitialValues.token;
-			const headers = {
-				'Content-Type': 'application/json',
-				'accept-language': (window.InitialValues && window.InitialValues.isoCode === 'pl') ? 'pl' : 'en',
-				'x-auth-token': token || ''
-			};
+			const headers = buildMoneyHeaders({ 'Content-Type': 'application/json', 'x-auth-token': '' });
 			fetch(gkApiBase() + 'order/validate', {
 				method: 'POST',
 				headers: headers,
@@ -1108,15 +1098,47 @@ function showOrderErrors(obj, generalMessages) {
 		if (box && box.scrollIntoView) { box.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
 	}
 
+	// Right before POST /order the account currency is read fresh from GK (the merchant may
+	// have changed it in the GK panel): the order goes only in the currency it was quoted in,
+	// otherwise the invoice would not match the price shown.
 	function submitOrder() {
+		const iv = window.InitialValues || {};
+		// Quoted without x-currency (account currency unknown then) = quoted in PLN
+		const pricedIn = getPricingCurrency() || 'PLN';
+		const unknown = function() {
+			setProcessing(false);
+			showOrderErrors({}, [iv.langCurrencyUnknown || 'We could not check the currency of your Globkurier account, so the shipment was not sent. Please try again in a moment.']);
+		};
+		setProcessing(true);
+		fetch((iv.moduleApiUrl || '') + '&ajax=1&action=accountCurrency', { credentials: 'same-origin' })
+			.then(function(r) { return r.ok ? r.json() : null; })
+			.then(function(resp) {
+				const current = normalizeGkCurrency(resp && resp.success ? resp.currency : '');
+				if (!current) { unknown(); return; }
+				GK.state.accountCurrency = current;
+				if (current === pricedIn) { submitOrderNow(); return; }
+				setProcessing(false);
+				// Back to the offers, quoted again in the account currency
+				const message = (iv.langCurrencyMismatch || 'Your Globkurier account is billed in %1$s, but the offer was quoted in %2$s. The shipment was not sent - choose the carrier again, prices will be shown in %1$s.')
+					.replace(/%1\$s/g, current).replace(/%2\$s/g, pricedIn);
+				// Nothing quoted in the old currency may stay picked, even if the new quote
+				// stops early (e.g. on invalid dimensions)
+				resetPickedService();
+				GK.state.offers = null;
+				GK.state.pricedCurrency = null;
+				const shown = quoteOffers();
+				showOrderErrors({}, [message]);
+				const box = document.getElementById('orderErrorBox');
+				if (box && box.scrollIntoView) { box.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+				return shown;
+			})
+			.catch(unknown);
+	}
+
+	function submitOrderNow() {
 		setProcessing(true);
 		const orderData = buildOrderData();
-		const token = window.InitialValues && window.InitialValues.token;
-		const reqHeaders = {
-			'Content-Type': 'application/json',
-			'accept-language': (window.InitialValues && window.InitialValues.isoCode === 'pl') ? 'pl' : 'en',
-			'x-auth-token': token || ''
-		};
+		const reqHeaders = buildMoneyHeaders({ 'Content-Type': 'application/json', 'x-auth-token': '' });
 
 		fetch(gkApiBase() + 'order/validate', {
 			method: 'POST',
@@ -1792,6 +1814,50 @@ function buildHeaders() {
 		return headers;
 	}
 
+	// Currencies GK accepts in x-currency - any other value is a 400
+	const GK_CURRENCIES = ['PLN', 'EUR', 'USD', 'GBP', 'CZK', 'HUF', 'RON', 'RUB'];
+
+	function normalizeGkCurrency(value) {
+		const cur = String(value || '').trim().toUpperCase();
+		return GK_CURRENCIES.indexOf(cur) !== -1 ? cur : '';
+	}
+
+	// Billing currency of the GK account (last known, read by the controller) - '' when unknown
+	function getAccountCurrency() {
+		return normalizeGkCurrency(GK.state.accountCurrency || (window.InitialValues && window.InitialValues.accountCurrency));
+	}
+
+	// Currency the shown offers were quoted in: everything priced for them (addons, price,
+	// validation, the order itself) goes in it too, so the invoice matches the quote
+	function getPricingCurrency() {
+		const s = GK.state;
+		return normalizeGkCurrency((s.pickedService && s.pickedService.currency) || s.pricedCurrency);
+	}
+
+	// Headers of calls with amounts: x-currency = the pricing currency (account currency
+	// before the offers are fetched). Without one GK prices in PLN, as before.
+	function buildMoneyHeaders(extra) {
+		const headers = Object.assign({}, extra || {}, buildHeaders());
+		const cur = getPricingCurrency() || getAccountCurrency();
+		if (cur) headers['x-currency'] = cur;
+		return headers;
+	}
+
+	// Decimal places of a currency (GET /currencies): CZK and HUF have none
+	function currencyDecimals(currency) {
+		const map = (window.InitialValues && window.InitialValues.currencyPrecisions) || {};
+		const precision = parseInt(map[String(currency || '').toUpperCase()], 10);
+		return isNaN(precision) ? 2 : precision;
+	}
+
+	function formatMoney(value, currency) {
+		const num = parseFloat(value);
+		if (isNaN(num)) return '';
+		const iv = window.InitialValues || {};
+		const text = num.toFixed(currencyDecimals(currency));
+		return (iv.isoCode === 'pl' ? text.replace('.', ',') : text) + (currency ? ' ' + currency : '');
+	}
+
 // --- Offer picker (GET /products), laid out like GK's own search page ---------
 	// The offers are listed under the shipment parameters until one is picked;
 	// the parameters then turn into static data with "Change details", and every
@@ -1912,11 +1978,7 @@ function buildHeaders() {
 	}
 
 	function formatOfferPrice(value, currency) {
-		const num = parseFloat(value);
-		if (isNaN(num)) return '';
-		const iv = window.InitialValues || {};
-		const text = num.toFixed(2);
-		return (iv.isoCode === 'pl' ? text.replace('.', ',') : text) + ' ' + (currency || '');
+		return formatMoney(value, currency);
 	}
 
 	function formatOfferNumber(value) {
@@ -2101,6 +2163,7 @@ function buildHeaders() {
 						'<div class="gk-offer-price">' +
 							'<p class="gk-offer-gross">' + escapeHtml(formatOfferPrice(offer.grossPrice, offer.currency)) + ' <span>' + escapeHtml(iv.langOffersGross || 'Gross') + '</span></p>' +
 							'<p class="gk-offer-net">' + escapeHtml(formatOfferPrice(offer.netPrice, offer.currency)) + ' ' + escapeHtml(iv.langOffersNet || 'Net') + '</p>' +
+							(offer.currency ? '<p class="gk-offer-billed">' + escapeHtml((iv.langBilledIn || 'Billed in %s').replace('%s', offer.currency)) + '</p>' : '') +
 						'</div>' +
 						'<div class="gk-offer-actions">' +
 							'<button type="button" class="btn btn-success btn-gk-success gk-offer-select pick-product" data-id="' + id + '">' +
@@ -2426,11 +2489,13 @@ function fetchProducts() {
 		const url =gkApiBase() + 'products?' + new URLSearchParams(params).toString();
 		GK.state.offers = null;
 		GK.state.offersError = false;
+		// Offers are quoted in the account currency; everything that follows uses it
+		GK.state.pricedCurrency = getAccountCurrency() || null;
 		$('#servicesContainer').addClass('loading');
 		const $btn = $('#getServicesBtn');
 		$btn.prop('disabled', true);
 		$btn.find('i.icon-cog').show();
-		return fetch(url, { headers: buildHeaders() })
+		return fetch(url, { headers: buildMoneyHeaders() })
 			.then(function(r){
 				if (!r.ok) {
 					// e.g. 429 "Too many requests ... per hour" (GK's API quota) - shown as sent
@@ -2449,6 +2514,8 @@ function fetchProducts() {
 						if (Array.isArray(data[bucket])) list = list.concat(data[bucket]);
 					});
 				}
+				// A price of 0 is no real quote - such offers are not shown
+				list = list.filter(function(offer) { return !(parseFloat(offer.grossPrice) === 0); });
                 GK.state.products = list;
 				// Offers listed under the shipment parameters (renderOffers()); the
 				// "Show all carriers" switch narrows them with the carrier filter there
@@ -3137,7 +3204,7 @@ function renderServiceOptionsContainer() {
 		const params = buildProductsParams();
 		params.productId = s.pickedService.id;
 		const addonsUrl = gkApiBase() + 'product/addons?' + new URLSearchParams(params).toString();
-		fetch(addonsUrl, { headers: buildHeaders() })
+		fetch(addonsUrl, { headers: buildMoneyHeaders() })
 			.then(readAddonsResponse)
 			.then(function(data){
 				if (!data) return;
@@ -3436,6 +3503,11 @@ function updateChosenServiceUI() {
     }
     $('#chosenServiceCarrier').text(ps.carrierName || '');
     $('#chosenServiceName').html(carrierSubName || '');
+    const billedIn = getPricingCurrency();
+    if (billedIn) {
+        $('#chosenServiceName').append($('<div class="gk-offer-billed text-muted"></div>')
+            .text(((window.InitialValues && window.InitialValues.langBilledIn) || 'Billed in %s').replace('%s', billedIn)));
+    }
 	$('#chosenServiceSummary').html(
 		Array.isArray(ps.labels)
 			? ('<ul style="margin:0; padding-left:18px;">' + ps.labels.map(function(l){ return '<li>' + l + '</li>'; }).join('') + '</ul>')
@@ -3483,7 +3555,7 @@ function updateChosenServiceUI() {
 		if (gross != null) payParams.grossOrderPrice = gross.toFixed(2);
 		const paymentsUrl = gkApiBase() + 'order/payments?' + new URLSearchParams(payParams).toString();
 		const prev = s.additionalInfo && s.additionalInfo.paymentType ? (s.additionalInfo.paymentType + '') : '';
-		return fetch(paymentsUrl, { headers: buildHeaders() })
+		return fetch(paymentsUrl, { headers: buildMoneyHeaders() })
 			.then(function(r){ return r.json(); })
 			.then(function(data){
 				const list = Array.isArray(data) ? data : (data && Array.isArray(data.payments) ? data.payments : []);
@@ -4887,7 +4959,8 @@ function resolveReceiverCalcState(countryId) {
 		// includes the addons (and the duty addon itself)
 		const products = parseFloat(s.orderSummary.productsGrossPrice) || 0;
 		const fuel = parseFloat(s.orderSummary.fuelSurchargeGrossPrice) || 0;
-		const postalChargesCurrency = s.orderSummary.currency || 'PLN';
+		// The same currency the shipment was priced in (no x-currency there = PLN)
+		const postalChargesCurrency = normalizeGkCurrency(s.orderSummary.currency) || getPricingCurrency() || 'PLN';
 		const payload = {
 			productId: s.pickedService.id,
 			purpose: (s.additionalInfo && s.additionalInfo.purpose) || 'SOLD',
@@ -5041,13 +5114,13 @@ function resolveReceiverCalcState(countryId) {
 		hideCustomsCalculation();
 		const sumsByCurrency = {};
 		allItems.forEach(function(item) {
-			const cur = item.currency || 'PLN';
+			const cur = item.currency || getPricingCurrency();
 			sumsByCurrency[cur] = (sumsByCurrency[cur] || 0) + (parseFloat(item.amount) || 0);
 		});
 		// Calculated with nothing to pay (e.g. below the destination's threshold) - 0.00, not nothing
 		const totalText = allItems.length
-			? Object.keys(sumsByCurrency).map(function(cur) { return formatCustomsNumber(sumsByCurrency[cur], 2) + ' ' + cur; }).join(' + ')
-			: formatCustomsNumber(0, 2) + ' ' + ((GK.state.orderSummary && GK.state.orderSummary.currency) || 'PLN');
+			? Object.keys(sumsByCurrency).map(function(cur) { return formatCustomsNumber(sumsByCurrency[cur], currencyDecimals(cur)) + ' ' + cur; }).join(' + ')
+			: formatCustomsNumber(0, currencyDecimals(getPricingCurrency())) + ' ' + ((GK.state.orderSummary && GK.state.orderSummary.currency) || getPricingCurrency());
 		if (fees.items.length || duties.items.length) {
 			$('#customsIncludedFees')
 				.html('<div class="gk-customs-included-title">' + escapeHtml(iv.langCustomsIncludedFees || 'Includes customs and tax fees') + ':</div>' +
@@ -5304,7 +5377,7 @@ function renderSummaryContainer() {
 
 		const url = gkApiBase() + 'order/price?' + usp.toString();
 		$('#priceErrorBox').hide().text('');
-		return fetch(url, { headers: buildHeaders() })
+		return fetch(url, { headers: buildMoneyHeaders() })
 			.then(function(r){ return r.json(); })
 			.then(function(resp){
                 if (resp && resp.totalNetPrice != null) {
@@ -5331,7 +5404,7 @@ function renderSummaryContainer() {
 							const usp2 = new URLSearchParams(usp.toString());
 							usp2.delete('discountCode');
 							const url2 = gkApiBase() + 'order/price?' + usp2.toString();
-							return fetch(url2, { headers: buildHeaders() })
+							return fetch(url2, { headers: buildMoneyHeaders() })
 								.then(function(r){ return r.json(); })
 								.then(function(r2){
 									if (!r2 || r2.totalNetPrice == null) { return; }
@@ -5352,9 +5425,14 @@ function renderSummaryContainer() {
 // productsNetPrice excludes the fuel surcharge, so base + fuel + addons - discount
 // adds up to totalNetPrice.
 function renderPriceSummary(resp, withDiscount) {
-    const cur = ' ' + (resp.currency || 'PLN');
+    const currency = resp.currency || getPricingCurrency();
+    const cur = currency ? ' ' + currency : '';
     const num = function(v) { const n = parseFloat(v); return isNaN(n) ? null : n; };
-    const money = function(v) { return v.toFixed(2) + cur; };
+    const money = function(v) { return v.toFixed(currencyDecimals(currency)) + cur; };
+    const ivSummary = window.InitialValues || {};
+    $('#summaryInvoiceCurrency')
+        .text(currency ? (ivSummary.langInvoiceCurrency || 'We will issue the invoice in %s').replace('%s', currency) : '')
+        .toggle(!!currency);
     // Fills a "net (gross)" row and hides it when the net amount is missing or zero
     const setPair = function(rowId, netId, grossId, net, gross, sign) {
         const show = net != null && net !== 0;
@@ -5393,7 +5471,7 @@ function renderPriceSummary(resp, withDiscount) {
     const vatVal = (totalGross != null && totalNet != null) ? totalGross - totalNet : null;
     if (vatPercent != null || vatVal != null) {
         $('#summaryVatLabel').text(vatPercent != null ? '(' + vatPercent + '%)' : '');
-        $('#summaryVat').text(vatVal != null ? money(vatVal) : '0' + cur);
+        $('#summaryVat').text(vatVal != null ? money(vatVal) : money(0));
         $('#summaryRowVat').show();
     } else {
         $('#summaryVatLabel').text('');

@@ -537,6 +537,7 @@
                                        then the total charged to the customs prepaid account and the taxes *}
                                     <div id="customsIncludedFees" class="gk-customs-included" style="display:none;"></div>
                                     <div id="summaryRowGross"><strong>{l s='Total gross' mod='globkuriermodule'}</strong>: <span id="summaryGross">-</span></div>
+                                    <div id="summaryInvoiceCurrency" class="text-muted" style="display:none; font-size:12px;"></div>
                                     <div id="summaryRowVat" class="text-muted" style="font-size:12px;">{l s='incl. VAT' mod='globkuriermodule'} <span id="summaryVatLabel"></span>: <span id="summaryVat">-</span></div>
                                     <div id="customsPrepaidBox" class="gk-customs-prepaid" style="display:none;">
                                         <div class="gk-customs-prepaid-total">{l s='Total customs and tax charges paid from the prepaid account' mod='globkuriermodule'}: <strong id="customsPrepaidAmount"></strong></div>
@@ -759,6 +760,12 @@
             moduleName : 'globkuriermodule',
             partialsPath : '../modules/globkuriermodule/views/templates/partials/',
             moduleApiUrl : '{$moduleApiUrl|escape:'javascript':'UTF-8'}',
+            accountCurrency : '{$gkAccountCurrency|escape:'javascript':'UTF-8'}',
+            currencyPrecisions : JSON.parse('{$gkCurrencyPrecisionsJson|escape:'javascript':'UTF-8'}'),
+            langBilledIn: '{l s='Billed in %s' mod='globkuriermodule' js=1}',
+            langInvoiceCurrency: '{l s='We will issue the invoice in %s' mod='globkuriermodule' js=1}',
+            langCurrencyMismatch: '{l s='Your Globkurier account is billed in %1$s, but the offer was quoted in %2$s. The shipment was not sent - choose the carrier again, prices will be shown in %1$s.' mod='globkuriermodule' js=1}',
+            langCurrencyUnknown: '{l s='We could not check the currency of your Globkurier account, so the shipment was not sent. Please try again in a moment.' mod='globkuriermodule' js=1}',
             tradeDocsUrl : '{$gkTradeDocsUrl|escape:'javascript':'UTF-8'}',
             apiBase : '{$gkApiBaseUrl|escape:'javascript':'UTF-8'}',
             login : '{$config->login|escape:'javascript':'UTF-8'}',

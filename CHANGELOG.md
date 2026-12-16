@@ -1,3 +1,11 @@
+## [3.8.0] - unreleased
++ Fixed: shipments were quoted in PLN while GlobKurier invoiced them in the account currency; the shipment form now quotes, validates and places orders in the GlobKurier account's billing currency (offers, addons, payments, order summary, customs calculation)
++ Shipment form: right before sending, the account currency is checked again with GlobKurier; if it changed since the quote (or cannot be checked) the shipment is not sent and the offers are quoted again
++ Shipment form: "Billed in ..." next to the carrier price and "We will issue the invoice in ..." in the summary; amounts formatted to the currency's precision (CZK and HUF without decimals); offers priced 0 are hidden
++ Settings, Payment tab: new "Billing currency" section - choose GlobKurier's billing currency for the whole account, with a preview of the pre-paid balance in the chosen currency and a warning when it is 0 while funds are in another currency; locked for subaccounts
++ Pre-paid balance shown in the account currency, balances in other currencies listed below it
++ Config page: default service and template editor prices in the account currency instead of a fixed "zł"
+
 ## [3.7.0] - 2026-12-16
 + Pickup points for any GlobKurier carrier in any country, Packeta included: a PrestaShop carrier is bound to a GlobKurier carrier and service code on the config page, replacing the fixed list of 6 carriers (existing settings migrated)
 + Checkout lists the 5 pickup points nearest to the delivery address, with distance; search by town, street or point code; the map shows the points found

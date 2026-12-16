@@ -1419,6 +1419,12 @@ body[class*="controller-adminglobkurier"] h4.modal-title span.closeModal {
     color: #6c7a89;
     white-space: nowrap;
 }
+#mainFormBox .gk-offer-billed {
+    margin-top: 2px;
+    font-size: 12px;
+    color: #6c7a89;
+    white-space: nowrap;
+}
 #mainFormBox .gk-offer-actions {
     display: flex;
     align-items: center;

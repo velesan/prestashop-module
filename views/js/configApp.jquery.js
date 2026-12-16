@@ -28,7 +28,9 @@
 
 	function buildServiceCard(product) {
 		const logo = product.carrierLogoLink ? '<img src="' + product.carrierLogoLink + '" alt="' + (product.carrierName || '') + '" />' : '';
-		const price = (product.netPrice != null) ? (product.netPrice + ' zł netto') : '';
+		// Only a 3-letter code goes into the HTML
+		const currency = /^[A-Z]{3}$/.test(product.currency || '') ? product.currency : '';
+		const price = (product.netPrice != null) ? (product.netPrice + (currency ? ' ' + currency : '') + ' netto') : '';
 		return (
 			'<div class="col-lg-4 glob-product-block">' +
 				logo + '<br/>' +
@@ -55,6 +57,10 @@
 		const headers = {};
 		if (typeof window.tokenAPI !== 'undefined' && window.tokenAPI) {
 			headers['x-auth-token'] = window.tokenAPI;
+		}
+		// Quoted in the account's billing currency (without x-currency GK prices in PLN)
+		if (window.gkAccountCurrency) {
+			headers['x-currency'] = window.gkAccountCurrency;
 		}
 		const url = window.gkApiBaseUrl + 'products?' + new URLSearchParams(params).toString();
 		return fetch(url, { headers: headers })
@@ -246,6 +252,115 @@
 		togglePrepaidBox();
 	}
 
+	// "Billing currency": the GK account's currency, the pre-paid balance per currency
+	// (as GK keeps it, no conversion) and the change of the whole account's currency
+	function initBillingCurrency() {
+		const $section = $('#gkCurrencySection');
+		if (!$section.length) { return; }
+		let data = {};
+		try {
+			data = JSON.parse($section.attr('data-json') || '{}') || {};
+		} catch (e) {
+			data = {};
+		}
+		const $select = $('#gkCurrencySelect');
+		const lang = function (key) { return $section.attr('data-lang-' + key) || ''; };
+
+		function formatAmount(value, currency) {
+			const precisions = data.precisions || {};
+			const decimals = precisions[currency] != null ? parseInt(precisions[currency], 10) : 2;
+			return (parseFloat(value) || 0).toFixed(decimals).replace('.', ',') + ' ' + currency;
+		}
+
+		// GK lists only currencies with a balance - any other means 0
+		function balanceIn(currency) {
+			const balances = data.balances || {};
+			return balances[currency] != null ? (parseFloat(balances[currency]) || 0) : 0;
+		}
+
+		function hasFundsElsewhere(currency) {
+			const balances = data.balances || {};
+			return Object.keys(balances).some(function (cur) { return cur !== currency && parseFloat(balances[cur]) > 0; });
+		}
+
+		// The pre-paid row: balance in the account currency, the rest as "In other currencies"
+		function renderAccountBalance() {
+			const account = data.accountCurrency;
+			const balances = data.balances;
+			if (!account || !balances) { return; }
+			$('#gkPrepaidBalanceValue').text(formatAmount(balanceIn(account), account));
+			const others = Object.keys(balances)
+				.filter(function (cur) { return cur !== account && parseFloat(balances[cur]) !== 0; })
+				.map(function (cur) { return formatAmount(balances[cur], cur); });
+			$('#gkPrepaidOtherBalances').text(others.length ? lang('other') + ' ' + others.join(', ') : '').toggle(others.length > 0);
+		}
+
+		// Preview of the chosen currency before it is saved
+		function renderPreview() {
+			const chosen = $select.val();
+			const changed = !!chosen && chosen !== data.accountCurrency;
+			$('#gkCurrencyPreview').toggle(changed);
+			if (!changed) { return; }
+			if (!data.balances) {
+				$('#gkCurrencyPreviewBalance').text('—');
+				$('#gkCurrencyZeroWarning').hide();
+				return;
+			}
+			const balance = balanceIn(chosen);
+			$('#gkCurrencyPreviewBalance').text(formatAmount(balance, chosen));
+			$('#gkCurrencyZeroWarning')
+				.text(lang('zero-warning').replace(/%s/g, chosen))
+				.toggle(balance === 0 && hasFundsElsewhere(chosen));
+		}
+
+		function showMessage(ok, text) {
+			$('#gkCurrencyMessage')
+				.removeClass('alert-success alert-danger')
+				.addClass(ok ? 'alert-success' : 'alert-danger')
+				.text(text)
+				.show();
+		}
+
+		$select.on('change', function () {
+			$('#gkCurrencyMessage').hide();
+			renderPreview();
+		});
+
+		$('#gkCurrencySaveBtn').on('click', function () {
+			const chosen = $select.val();
+			if (!chosen || chosen === data.accountCurrency) { return; }
+			if (!window.confirm(lang('confirm').replace('%s', chosen))) { return; }
+			const $btn = $(this);
+			$btn.prop('disabled', true);
+			$select.prop('disabled', true);
+			$.post(gkConfigAjaxUrl + '&ajax_action=setAccountCurrency', { currency: chosen })
+				.done(function (res) {
+					if (res && res.success) {
+						data.accountCurrency = res.accountCurrency || chosen;
+						data.balances = res.balances || null;
+						window.gkAccountCurrency = data.accountCurrency;
+						$select.val(data.accountCurrency);
+						renderAccountBalance();
+						renderPreview();
+						showMessage(true, lang('changed'));
+					} else {
+						showMessage(false, (res && res.error) || lang('error'));
+					}
+				})
+				.fail(function () {
+					showMessage(false, lang('error'));
+				})
+				.always(function () {
+					$btn.prop('disabled', false);
+					$select.prop('disabled', false);
+				});
+		});
+
+		window.gkAccountCurrency = data.accountCurrency || '';
+		renderAccountBalance();
+		renderPreview();
+	}
+
 	$(function () {
 		initSidebar();
 		initInvalidFieldTab();
@@ -253,6 +368,7 @@
 		initLogout();
 		initApiEnvSwitch();
 		initPrepaidBalanceToggle();
+		initBillingCurrency();
 	});
 })();
 
