@@ -1,4 +1,4 @@
-## [3.7.0] - unreleased
+## [3.7.0] - 2026-12-16
 + Pickup points for any GlobKurier carrier in any country, Packeta included: a PrestaShop carrier is bound to a GlobKurier carrier and service code on the config page, replacing the fixed list of 6 carriers (existing settings migrated)
 + Checkout lists the 5 pickup points nearest to the delivery address, with distance; search by town, street or point code; the map shows the points found
 + Pickup points fetched through the shop's server with the shop's GlobKurier account (cached), instead of from the customer's browser
