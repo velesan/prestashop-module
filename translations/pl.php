@@ -569,6 +569,7 @@ $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_2da58c9451134df0a0e147c1
 $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_bb2d63fb5f82d8e5140f60528a218b3c'] = 'Twoje konto Globkurier rozlicza się w %1$s, a ofertę wyceniliśmy w %2$s. Nie nadaliśmy przesyłki — wybierz przewoźnika ponownie, ceny pokażemy w %1$s.';
 $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_6819e0cf19dc60da8bba05fe898b7dd0'] = 'Nie udało się sprawdzić waluty Twojego konta Globkurier, więc nie nadaliśmy przesyłki. Spróbuj ponownie za chwilę.';
 $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_57143cb28be44e69b5a65cac782b625a'] = 'Dla tej przesyłki nie ma dostępnej metody płatności w %s. Doładuj konto pre-paid w tej walucie albo poproś Globkurier o włączenie faktury zbiorczej.';
+$_MODULE['<{globkuriermodule}prestashop>new_parcel_page_a1d4520ce9414d097deac3400cf07193'] = 'Sesja panelu wygasła, więc nie nadaliśmy przesyłki. Odśwież stronę (F5) i wyślij ją ponownie.';
 $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_3971c6c6fe4a13f670e066a0e54a8653'] = 'Nie udało się nadać przesyłki. Sprawdź formularz i spróbuj ponownie.';
 $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_21bb0ae95f43a447b2136928e910eedc'] = 'kwota: %s';
 $_MODULE['<{globkuriermodule}prestashop>config_page_v16_83f605049514b24978dc7b787f5011c4'] = 'Zmienić walutę rozliczeń na %s? Zmiana dotyczy całego konta Globkurier (także panelu i innych integracji).';

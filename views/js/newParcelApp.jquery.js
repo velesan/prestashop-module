@@ -1109,13 +1109,35 @@ function showOrderErrors(obj, generalMessages) {
 			setProcessing(false);
 			showOrderErrors({}, [iv.langCurrencyUnknown || 'We could not check the currency of your Globkurier account, so the shipment was not sent. Please try again in a moment.']);
 		};
+		const sessionExpired = { sessionExpired: true };
 		setProcessing(true);
 		fetch((iv.moduleApiUrl || '') + '&ajax=1&action=accountCurrency', { credentials: 'same-origin' })
-			.then(function(r) { return r.ok ? r.json() : null; })
+			.then(function(r) {
+				// PS 9 redirects a request with a no longer valid back office token to the
+				// "security/compromised" page (HTML), e.g. after the PHP session was renewed.
+				// The body is checked, not Content-Type: PS 9 may serve this legacy ajax
+				// answer as text/html even though it is JSON.
+				const finalUrl = r.url || '';
+				return r.text().then(function(text) {
+					let json = null;
+					try { json = JSON.parse(text); } catch (e) { json = null; }
+					if (json && typeof json === 'object') { return r.ok ? json : null; }
+					if (finalUrl.indexOf('security/compromised') !== -1 || (r.ok && /<html/i.test(text))) {
+						if (window.console) { console.warn('GK accountCurrency: back office page instead of JSON', r.status, finalUrl); }
+						return sessionExpired;
+					}
+					return null;
+				});
+			})
 			// Only a failed currency check means "currency unknown"; errors after the
 			// decision below are handled separately
 			.catch(function() { return null; })
 			.then(function(resp) {
+				if (resp === sessionExpired) {
+					setProcessing(false);
+					showOrderErrors({}, [iv.langSessionExpired || 'Your back office session has expired, so the shipment was not sent. Refresh the page (F5) and send it again.']);
+					return;
+				}
 				const current = normalizeGkCurrency(resp && resp.success ? resp.currency : '');
 				if (!current) { unknown(); return; }
 				GK.state.accountCurrency = current;

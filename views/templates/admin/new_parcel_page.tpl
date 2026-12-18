@@ -766,6 +766,7 @@
             langBilledIn: '{l s='Billed in %s' mod='globkuriermodule' js=1}',
             langInvoiceCurrency: '{l s='We will issue the invoice in %s' mod='globkuriermodule' js=1}',
             langCurrencyMismatch: '{l s='Your Globkurier account is billed in %1$s, but the offer was quoted in %2$s. The shipment was not sent - choose the carrier again, prices will be shown in %1$s.' mod='globkuriermodule' js=1}',
+            langSessionExpired: '{l s='Your back office session has expired, so the shipment was not sent. Refresh the page (F5) and send it again.' mod='globkuriermodule' js=1}',
             langSubmitError: '{l s='The shipment could not be sent. Check the form and try again.' mod='globkuriermodule' js=1}',
             langNoPayments: '{l s='No payment method is available for this shipment in %s. Top up the pre-paid balance in this currency or contact Globkurier to enable the collective invoice.' mod='globkuriermodule' js=1}',
             langCurrencyUnknown: '{l s='We could not check the currency of your Globkurier account, so the shipment was not sent. Please try again in a moment.' mod='globkuriermodule' js=1}',

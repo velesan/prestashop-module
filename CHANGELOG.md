@@ -11,6 +11,7 @@
 + Security: the GlobKurier token is no longer embedded in the config page; the default service search goes through the shop's server
 + Security: the package content list request uses only country codes known to the shop
 + Translations: removed entries no longer used by the module
++ Shipment form: a clear message when the back office session has expired (PrestaShop 9 token) instead of "could not check the currency"
 + Shipment form: a message instead of an empty payment list when no payment method is available in the billing currency
 
 ## [3.7.0] - 2026-12-16

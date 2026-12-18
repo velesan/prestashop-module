@@ -438,6 +438,7 @@ $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_2da58c9451134df0a0e147c1
 $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_bb2d63fb5f82d8e5140f60528a218b3c'] = 'Your Globkurier account is billed in %1$s, but the offer was quoted in %2$s. The shipment was not sent - choose the carrier again, prices will be shown in %1$s.';
 $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_6819e0cf19dc60da8bba05fe898b7dd0'] = 'We could not check the currency of your Globkurier account, so the shipment was not sent. Please try again in a moment.';
 $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_57143cb28be44e69b5a65cac782b625a'] = 'No payment method is available for this shipment in %s. Top up the pre-paid balance in this currency or contact Globkurier to enable the collective invoice.';
+$_MODULE['<{globkuriermodule}prestashop>new_parcel_page_a1d4520ce9414d097deac3400cf07193'] = 'Your back office session has expired, so the shipment was not sent. Refresh the page (F5) and send it again.';
 $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_3971c6c6fe4a13f670e066a0e54a8653'] = 'The shipment could not be sent. Check the form and try again.';
 $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_21bb0ae95f43a447b2136928e910eedc'] = 'amount: %s';
 $_MODULE['<{globkuriermodule}prestashop>config_page_v16_83f605049514b24978dc7b787f5011c4'] = 'Change the billing currency to %s? The change applies to the whole Globkurier account (also the panel and other integrations).';
