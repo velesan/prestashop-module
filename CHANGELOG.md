@@ -1,4 +1,4 @@
-## [3.8.0] - unreleased
+## [3.8.0] - 2026-12-18
 + Multi-currency: shipments quoted, ordered and billed in the GlobKurier account currency (EUR, CZK and others), selectable in Settings
 + Additional service prices in the order summary and template editor
 + Security fixes from the PrestaShop validator
