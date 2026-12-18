@@ -1,12 +1,8 @@
 ## [3.8.0] - unreleased
-+ Shipments quoted and ordered in the GlobKurier account billing currency
-+ Settings: choose the account billing currency; pre-paid balance per currency
-+ COD and insurance amounts shown in their currency
-+ Order summary lists additional services with prices
-+ Template editor: additional service prices
++ Multi-currency: shipments quoted, ordered and billed in the GlobKurier account currency (EUR, CZK and others), selectable in Settings
++ Additional service prices in the order summary and template editor
 + Security fixes from the PrestaShop validator
-+ Fixed: label download for a cancelled shipment
-+ Clearer messages: expired session, no payment method
++ Minor fixes (label download for a cancelled shipment, clearer error messages)
 
 ## [3.7.0] - 2026-12-16
 + Pickup points for any GlobKurier carrier in any country, Packeta included: a PrestaShop carrier is bound to a GlobKurier carrier and service code on the config page, replacing the fixed list of 6 carriers (existing settings migrated)
