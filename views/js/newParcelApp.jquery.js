@@ -1437,10 +1437,30 @@ function showOrderErrors(obj, generalMessages) {
 		$(document).on('click', '#downloadLabelBtn', function(){
 			const order = GK.state.orderPlaced;
 			if (!order || !order.hash) return;
+			const iv = window.InitialValues || {};
+			const $error = $('#downloadLabelError');
+			$error.hide().text('');
 			fetch(
 				gkApiBase() + 'order/labels?orderHashes[0]=' + encodeURIComponent(order.hash),
 				{ headers: buildHeaders() }
-			).then(function(r){ return r.blob(); }).then(function(blob){
+			).then(function(r){
+				const type = (r.headers && r.headers.get('content-type')) || '';
+				if (r.ok && type.indexOf('json') === -1) { return r.blob(); }
+				// An error (e.g. 404 for a cancelled order) comes as JSON - show GK's own
+				// message instead of saving it as a broken PDF
+				return r.text().then(function(text){
+					let message = '';
+					try {
+						const body = JSON.parse(text);
+						if (body && body.fields && typeof body.fields === 'object') {
+							message = Object.keys(body.fields).map(function(k){ return body.fields[k]; }).join(' ');
+						} else if (body && body.message) {
+							message = body.message;
+						}
+					} catch (e) {}
+					throw new Error(message || iv.langLabelError || 'The label could not be downloaded.');
+				});
+			}).then(function(blob){
 				const url = URL.createObjectURL(blob);
 				const a = document.createElement('a');
 				a.href = url;
@@ -1449,6 +1469,8 @@ function showOrderErrors(obj, generalMessages) {
 				a.click();
 				document.body.removeChild(a);
 				URL.revokeObjectURL(url);
+			}).catch(function(e){
+				$error.text((e && e.message) || iv.langLabelError || 'The label could not be downloaded.').show();
 			});
 		});
 	}

@@ -641,9 +641,21 @@ class GlobkurierApi
         ];
     }
 
-    public function getLabel($token, $hash)
+    /**
+     * HTTP status of the last getLabel() call (0 when the request failed).
+     *
+     * @var int
+     */
+    public $lastLabelHttpCode = 0;
+
+    public function getLabel($token, $hash, $lang = null)
     {
         $curl = curl_init();
+        $headers = ['x-auth-token: ' . $token];
+        if ($lang !== null) {
+            // Language of GK's error messages (e.g. "the order was cancelled")
+            $headers[] = 'accept-language: ' . ($lang === 'pl' ? 'pl' : 'en');
+        }
 
         curl_setopt_array($curl, [
             CURLOPT_URL => $this->baseApiUrl . 'order/labels?orderHashes[0]=' . $hash,
@@ -654,12 +666,11 @@ class GlobkurierApi
             CURLOPT_FOLLOWLOCATION => true,
             CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
             CURLOPT_CUSTOMREQUEST => 'GET',
-            CURLOPT_HTTPHEADER => [
-                'x-auth-token: ' . $token,
-            ],
+            CURLOPT_HTTPHEADER => $headers,
         ]);
 
         $response = curl_exec($curl);
+        $this->lastLabelHttpCode = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
 
         curl_close($curl);
 

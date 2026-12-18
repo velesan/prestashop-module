@@ -7,6 +7,7 @@ $_MODULE['<{globkuriermodule}prestashop>globkuriermodule_2357fa4873645dccbeaf2cd
 $_MODULE['<{globkuriermodule}prestashop>globkuriermodule_af3efe40b8283cb28787886698757c64'] = 'Wystąpił błąd podczas zapisu ustawień. Spróbuj ponownie.';
 $_MODULE['<{globkuriermodule}prestashop>globkuriermodule_21f0547a1213f69f41c9ba055c58a54b'] = 'Nie można wskazać tego samego przewoźnika dla dwóch usług';
 $_MODULE['<{globkuriermodule}prestashop>getlabel_afe7f0e2db32c4a4acce1a0cb8a78aa4'] = 'Plik etykiety paczki nie jest dostępny dla tej przesyłki.';
+$_MODULE['<{globkuriermodule}prestashop>getlabel_b149f7d6a9d45254f5e1126054c1c8e1'] = 'Etykieta niedostępna';
 $_MODULE['<{globkuriermodule}prestashop>auth_fail_v16_d4e6d6c42bf3eb807b8778255a4ce415'] = 'Uwierzytelnianie nie powiodło się';
 $_MODULE['<{globkuriermodule}prestashop>auth_fail_v16_7573b8110a24d08a0625c0af718c7ffb'] = 'Brak dostępu';
 $_MODULE['<{globkuriermodule}prestashop>auth_fail_v16_6822e71aa7dc5d740222bd672829ac73'] = 'Aby móc zamawiać przesyłki musisz najpierw się zalogować na stronie konfiguracyjnej modułu';
@@ -569,6 +570,7 @@ $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_2da58c9451134df0a0e147c1
 $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_bb2d63fb5f82d8e5140f60528a218b3c'] = 'Twoje konto Globkurier rozlicza się w %1$s, a ofertę wyceniliśmy w %2$s. Nie nadaliśmy przesyłki — wybierz przewoźnika ponownie, ceny pokażemy w %1$s.';
 $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_6819e0cf19dc60da8bba05fe898b7dd0'] = 'Nie udało się sprawdzić waluty Twojego konta Globkurier, więc nie nadaliśmy przesyłki. Spróbuj ponownie za chwilę.';
 $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_57143cb28be44e69b5a65cac782b625a'] = 'Dla tej przesyłki nie ma dostępnej metody płatności w %s. Doładuj konto pre-paid w tej walucie albo poproś Globkurier o włączenie faktury zbiorczej.';
+$_MODULE['<{globkuriermodule}prestashop>new_parcel_page_8aeccf242e68d7e0920077caa0c24d58'] = 'Nie udało się pobrać etykiety.';
 $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_a1d4520ce9414d097deac3400cf07193'] = 'Sesja panelu wygasła, więc nie nadaliśmy przesyłki. Odśwież stronę (F5) i wyślij ją ponownie.';
 $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_3971c6c6fe4a13f670e066a0e54a8653'] = 'Nie udało się nadać przesyłki. Sprawdź formularz i spróbuj ponownie.';
 $_MODULE['<{globkuriermodule}prestashop>new_parcel_page_21bb0ae95f43a447b2136928e910eedc'] = 'kwota: %s';
