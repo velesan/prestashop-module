@@ -1112,6 +1112,9 @@ function showOrderErrors(obj, generalMessages) {
 		setProcessing(true);
 		fetch((iv.moduleApiUrl || '') + '&ajax=1&action=accountCurrency', { credentials: 'same-origin' })
 			.then(function(r) { return r.ok ? r.json() : null; })
+			// Only a failed currency check means "currency unknown"; errors after the
+			// decision below are handled separately
+			.catch(function() { return null; })
 			.then(function(resp) {
 				const current = normalizeGkCurrency(resp && resp.success ? resp.currency : '');
 				if (!current) { unknown(); return; }
@@ -1130,9 +1133,17 @@ function showOrderErrors(obj, generalMessages) {
 				showOrderErrors({}, [message]);
 				const box = document.getElementById('orderErrorBox');
 				if (box && box.scrollIntoView) { box.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
-				return shown;
+				// A failed re-quote must not replace the mismatch message
+				return Promise.resolve(shown).catch(function(e) {
+					if (window.console) { console.error(e); }
+				});
 			})
-			.catch(unknown);
+			.catch(function(e) {
+				// E.g. buildOrderData() throwing - not a currency problem
+				setProcessing(false);
+				if (window.console) { console.error(e); }
+				showOrderErrors({}, [iv.langSubmitError || 'The shipment could not be sent. Check the form and try again.']);
+			});
 	}
 
 	function submitOrderNow() {
@@ -2739,6 +2750,24 @@ function renderServiceOptionsContainer() {
 	const VALUE_GROUP_STATE_FIELD = { CASH_ON_DELIVERY: 'codAmount', INSURANCE: 'insuranceAmount', DECLARED_VALUE: 'declaredValue' };
 	const VALUE_GROUP_LABEL_KEY = { CASH_ON_DELIVERY: 'langCodAmount', INSURANCE: 'langInsuranceAmount', DECLARED_VALUE: 'langDeclaredValue' };
 
+	// Currency the amount typed into a value group (COD/insurance/declared value) is
+	// denominated in - GK fixes it per addon (product/addons valueCurrency, e.g. CZK
+	// for COD to the Czech Republic) and POST /order always stores it in that currency.
+	// The first category with addons wins, so INSURANCE leads over INSURANCE_CARGO.
+	function getValueGroupCurrency(groupKey) {
+		const group = VALUE_CATEGORY_GROUPS[groupKey];
+		const byCategory = GK.state.valueAddonsByCategory || {};
+		if (!group) return '';
+		for (let i = 0; i < group.categories.length; i++) {
+			const addons = byCategory[group.categories[i]] || [];
+			for (let j = 0; j < addons.length; j++) {
+				const cur = normalizeGkCurrency(addons[j] && addons[j].valueCurrency);
+				if (cur) return cur;
+			}
+		}
+		return '';
+	}
+
 	function escapeHtml(str) {
 		return (str + '').replace(/[&<>"']/g, function(ch) {
 			return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
@@ -2946,7 +2975,8 @@ function renderServiceOptionsContainer() {
 			// CASH_ON_DELIVERY/INSURANCE stay addon-gated: there's nothing to configure
 			// if GK doesn't offer that addon on this route at all.
 			if (!hasAny && groupKey !== 'DECLARED_VALUE') return '';
-			const labelText = iv[VALUE_GROUP_LABEL_KEY[groupKey]] || groupKey;
+			const groupCurrency = getValueGroupCurrency(groupKey);
+			const labelText = (iv[VALUE_GROUP_LABEL_KEY[groupKey]] || groupKey) + (groupCurrency ? ' (' + groupCurrency + ')' : '');
 			// fetchCustomRequiredFields() and this addons-list render are two independent
 			// fetches that can resolve in either order - re-check its already-cached flag
 			// here too, so a DECLARED_VALUE-required response that arrived BEFORE this
@@ -3555,9 +3585,12 @@ function updateChosenServiceUI() {
 		if (gross != null) payParams.grossOrderPrice = gross.toFixed(2);
 		const paymentsUrl = gkApiBase() + 'order/payments?' + new URLSearchParams(payParams).toString();
 		const prev = s.additionalInfo && s.additionalInfo.paymentType ? (s.additionalInfo.paymentType + '') : '';
+		// Several triggers fire this in a row; only the latest response may fill the select
+		const seq = GK.state.paymentsSeq = (GK.state.paymentsSeq || 0) + 1;
 		return fetch(paymentsUrl, { headers: buildMoneyHeaders() })
 			.then(function(r){ return r.json(); })
 			.then(function(data){
+				if (seq !== GK.state.paymentsSeq) return;
 				const list = Array.isArray(data) ? data : (data && Array.isArray(data.payments) ? data.payments : []);
 				// Bank transfer (1) and Online payment (2) are excluded here — the merchant
 				// settles shipping costs with GlobKurier via pre-paid balance or collective
@@ -3567,6 +3600,14 @@ function updateChosenServiceUI() {
 					return '<option value="' + p.id + '">' + (p.name || ('ID ' + p.id)) + '</option>';
 				}).join('');
 				$('#paymentSelect').html(html);
+				// Only bank transfer / online payment are enabled (e.g. no pre-paid funds in
+				// the billing currency) - tell the merchant why the list is empty
+				const noPayments = !GK.state.availablePayments.length;
+				const ivPay = window.InitialValues || {};
+				$('#paymentEmptyBox')
+					.text(noPayments ? (ivPay.langNoPayments || 'No payment method is available for this shipment in %s.').replace('%s', getPricingCurrency() || getAccountCurrency() || '') : '')
+					.toggle(noPayments);
+				if (noPayments && s.additionalInfo) { s.additionalInfo.paymentType = ''; }
 				if (prev && GK.state.availablePayments.some(function(p){ return (p.id + '') === prev; })) {
 					$('#paymentSelect').val(prev);
 					if (!s.additionalInfo) s.additionalInfo = {};
@@ -5364,8 +5405,18 @@ function renderSummaryContainer() {
 				usp.append('customs[commodities][' + i + '][subTotalValue]', parseFloat(row.subTotalValue) || 0);
 			});
 		}
-		if (s.additionalInfo && s.additionalInfo.insuranceAmount) usp.append('insuranceValue', s.additionalInfo.insuranceAmount);
-		if (s.additionalInfo && s.additionalInfo.codAmount) usp.append('cashOnDeliveryValue', s.additionalInfo.codAmount);
+		// The amounts are sent with the addon's own value currency so the quote does not
+		// depend on GK's server-side fallback for a missing currency
+		if (s.additionalInfo && s.additionalInfo.insuranceAmount) {
+			usp.append('insuranceValue', s.additionalInfo.insuranceAmount);
+			const insuranceCurrency = getValueGroupCurrency('INSURANCE');
+			if (insuranceCurrency) usp.append('insuranceCurrency', insuranceCurrency);
+		}
+		if (s.additionalInfo && s.additionalInfo.codAmount) {
+			usp.append('cashOnDeliveryValue', s.additionalInfo.codAmount);
+			const codCurrency = getValueGroupCurrency('CASH_ON_DELIVERY');
+			if (codCurrency) usp.append('cashOnDeliveryCurrency', codCurrency);
+		}
 		if (s.discountCode) usp.append('discountCode', s.discountCode);
 		// Confirmed live: without this, /order/price assumes customs duty is zero -
 		// it has no way to estimate DUTY_DDP_PREMIUM/DUTY_DAP/CUSTOMS_CLEARANCE_FEE
@@ -5420,6 +5471,53 @@ function renderSummaryContainer() {
 			});
 	}
 
+// Each priced addon from GET order/price as its own line: name, net (gross) and, for
+// COD/insurance/declared value, the amount entered in the addon's value currency.
+// Zero-priced addons (e.g. insurance included in the price) are listed too, so the
+// merchant sees everything that goes on the order. The totals row is shown with the
+// list even when the addons cost nothing.
+function renderSummaryAddons(resp, currency, money) {
+    const $list = $('#summaryAddonsList');
+    const addons = Array.isArray(resp && resp.addons) ? resp.addons : [];
+    if (!addons.length) {
+        $list.empty().hide();
+        return;
+    }
+    const iv = window.InitialValues || {};
+    const info = GK.state.additionalInfo || {};
+    const valueByCategory = {
+        CASH_ON_DELIVERY: info.codAmount,
+        INSURANCE: info.insuranceAmount,
+        INSURANCE_CARGO: info.insuranceAmount,
+        DECLARED_VALUE: info.declaredValue
+    };
+    const toNum = function(v) { const n = parseFloat(v); return isNaN(n) ? null : n; };
+    const html = addons.map(function(a) {
+        const net = toNum(a.price);
+        const gross = toNum(a.priceGross);
+        const addonCurrency = normalizeGkCurrency(a.currency);
+        const fmt = function(v) {
+            return (addonCurrency && addonCurrency !== currency) ? formatMoney(v, addonCurrency) : money(v);
+        };
+        let line = '<strong>' + escapeHtml(a.addonName || a.name || ('#' + a.id)) + '</strong>';
+        if (net != null) {
+            line += ': ' + escapeHtml(fmt(net)) + (gross != null ? ' <span class="text-muted">(' + escapeHtml(fmt(gross)) + ')</span>' : '');
+        }
+        const amount = toNum(valueByCategory[a.category]);
+        if (amount != null && amount > 0) {
+            const amountText = formatMoney(amount, normalizeGkCurrency(a.valueCurrency));
+            line += ' <span class="text-muted">- ' + escapeHtml((iv.langAddonValue || 'amount: %s').replace('%s', amountText)) + '</span>';
+        }
+        return '<li>' + line + '</li>';
+    }).join('');
+    $list.html(html).show();
+    if (!$('#summaryRowAddons').is(':visible')) {
+        $('#summaryAddonsNet').text(money(toNum(resp.addonsNetPrice) || 0));
+        $('#summaryAddonsGross').text(money(toNum(resp.addonsGrossPrice) || 0));
+        $('#summaryRowAddons').show();
+    }
+}
+
 // Order summary from GET order/price: each charge net with its gross amount in
 // brackets (base price, fuel surcharge, addons, discount), then the totals.
 // productsNetPrice excludes the fuel surcharge, so base + fuel + addons - discount
@@ -5453,6 +5551,7 @@ function renderPriceSummary(resp, withDiscount) {
         num(resp.fuelSurchargeNetPrice), num(resp.fuelSurchargeGrossPrice));
     setPair('summaryRowAddons', 'summaryAddonsNet', 'summaryAddonsGross',
         num(resp.addonsNetPrice), num(resp.addonsGrossPrice));
+    renderSummaryAddons(resp, currency, money);
     setPair('summaryRowDiscount', 'summaryDiscount', 'summaryDiscountGross',
         withDiscount ? num(resp.discountNetPrice) : null, num(resp.discountGrossPrice), '-');
 
@@ -5714,7 +5813,12 @@ function renderServicesAndBind() {
 			if (isChecked && category === 'CASH_ON_DELIVERY') {
 				const $insuranceInput = $('#insuranceAmountInput');
 				const codAmount = GK.state.additionalInfo && GK.state.additionalInfo.codAmount;
-				if (!GK.state.insuranceAmountManuallyEdited && codAmount) {
+				// Copy the amount only when both are in the same currency - 500 CZK of COD
+				// is not 500 PLN of insurance
+				const codCur = getValueGroupCurrency('CASH_ON_DELIVERY');
+				const insCur = getValueGroupCurrency('INSURANCE');
+				const sameValueCurrency = !codCur || !insCur || codCur === insCur;
+				if (!GK.state.insuranceAmountManuallyEdited && codAmount && sameValueCurrency) {
 					$insuranceInput.val(codAmount);
 					if (!GK.state.additionalInfo) GK.state.additionalInfo = {};
 					GK.state.additionalInfo.insuranceAmount = codAmount;

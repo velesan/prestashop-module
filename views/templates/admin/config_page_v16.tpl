@@ -764,7 +764,6 @@
     // Assigned directly on window (not as local const/let) because configApp.jquery.js
     // reads these as window.* properties, and window.gkApiBaseUrl is reassigned there
     // too (env switch) — a script-scope const/let would not be the same binding.
-    window.tokenAPI       = '{$tokenAPI|escape:'javascript':'UTF-8'}';
     window.gkApiBaseUrl   = '{$gkApiBaseUrl|escape:'javascript':'UTF-8'}';
     try {
         window.gkTemplatesData = JSON.parse(document.getElementById('gk-templates-data').getAttribute('data-json') || '[]');

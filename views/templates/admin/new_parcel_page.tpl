@@ -386,7 +386,7 @@
                         </div>
                         <div class="form-group row">
                             <label class="col-sm-4 col-form-label">{l s='Payment' mod='globkuriermodule'}</label>
-                            <div class="col-sm-8"><select id="paymentSelect" class="form-control"></select></div>
+                            <div class="col-sm-8"><select id="paymentSelect" class="form-control"></select><div id="paymentEmptyBox" class="alert alert-warning" style="display:none; margin:6px 0 0;"></div></div>
                         </div>
 
                         <div class="form-group row" id="codSwiftGroup" style="display:none;">
@@ -531,6 +531,7 @@
                                     <div id="summaryRowBaseNet"><strong>{l s='Base price net' mod='globkuriermodule'}</strong>: <span id="summaryBaseNet">-</span> <span class="text-muted">(<span id="summaryBaseGross">-</span>)</span></div>
                                     <div id="summaryRowFuel"><strong>{l s='Fuel surcharge net' mod='globkuriermodule'}</strong>: <span id="summaryFuel">-</span> <span class="text-muted">(<span id="summaryFuelGross">-</span>)</span></div>
                                     <div id="summaryRowAddons"><strong>{l s='Additional services net' mod='globkuriermodule'}</strong>: <span id="summaryAddonsNet">-</span> <span class="text-muted">(<span id="summaryAddonsGross">-</span>)</span></div>
+                                    <ul id="summaryAddonsList" class="gk-summary-addons" style="display:none;"></ul>
                                     <div id="summaryRowDiscount"><strong>{l s='Discount net' mod='globkuriermodule'}</strong>: <span id="summaryDiscount">-</span> <span class="text-muted">(<span id="summaryDiscountGross">-</span>)</span></div>
                                     <div id="summaryRowTotalNet"><strong>{l s='Total net' mod='globkuriermodule'}</strong>: <span id="summaryTotalNet">-</span></div>
                                     {* Laid out as GK's own order summary: the customs fees and duties above the total,
@@ -765,6 +766,8 @@
             langBilledIn: '{l s='Billed in %s' mod='globkuriermodule' js=1}',
             langInvoiceCurrency: '{l s='We will issue the invoice in %s' mod='globkuriermodule' js=1}',
             langCurrencyMismatch: '{l s='Your Globkurier account is billed in %1$s, but the offer was quoted in %2$s. The shipment was not sent - choose the carrier again, prices will be shown in %1$s.' mod='globkuriermodule' js=1}',
+            langSubmitError: '{l s='The shipment could not be sent. Check the form and try again.' mod='globkuriermodule' js=1}',
+            langNoPayments: '{l s='No payment method is available for this shipment in %s. Top up the pre-paid balance in this currency or contact Globkurier to enable the collective invoice.' mod='globkuriermodule' js=1}',
             langCurrencyUnknown: '{l s='We could not check the currency of your Globkurier account, so the shipment was not sent. Please try again in a moment.' mod='globkuriermodule' js=1}',
             tradeDocsUrl : '{$gkTradeDocsUrl|escape:'javascript':'UTF-8'}',
             apiBase : '{$gkApiBaseUrl|escape:'javascript':'UTF-8'}',
@@ -804,6 +807,7 @@
             langNoTemplate: '{l s='-- no template --' mod='globkuriermodule'}',
             langCodAmount: '{l s='COD amount' mod='globkuriermodule'}',
             langInsuranceAmount: '{l s='Insurance amount' mod='globkuriermodule'}',
+            langAddonValue: '{l s='amount: %s' mod='globkuriermodule' js=1}',
             langDeclaredValue: '{l s='Declared value' mod='globkuriermodule'}',
             langStandardShipment: '{l s='Standard shipment' mod='globkuriermodule'}',
             langNonStandardShipment: '{l s='Non-standard shipment' mod='globkuriermodule'}',

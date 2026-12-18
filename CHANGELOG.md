@@ -5,6 +5,13 @@
 + Settings, Payment tab: new "Billing currency" section - choose GlobKurier's billing currency for the whole account, with a preview of the pre-paid balance in the chosen currency and a warning when it is 0 while funds are in another currency; locked for subaccounts
 + Pre-paid balance shown in the account currency, balances in other currencies listed below it
 + Config page: default service and template editor prices in the account currency instead of a fixed "zł"
++ Template editor: additional services show their net price in the account currency; the services and prices are quoted again after the billing currency is changed
++ Shipment form: COD and insurance amount fields show the currency the amount is entered in (e.g. CZK for COD to Czechia); the COD amount is copied to insurance only when both use the same currency
++ Order summary: each additional service listed with its net (gross) price and, for COD and insurance, the amount entered
++ Security: the GlobKurier token is no longer embedded in the config page; the default service search goes through the shop's server
++ Security: the package content list request uses only country codes known to the shop
++ Translations: removed entries no longer used by the module
++ Shipment form: a message instead of an empty payment list when no payment method is available in the billing currency
 
 ## [3.7.0] - 2026-12-16
 + Pickup points for any GlobKurier carrier in any country, Packeta included: a PrestaShop carrier is bound to a GlobKurier carrier and service code on the config page, replacing the fixed list of 6 carriers (existing settings migrated)

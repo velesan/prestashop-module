@@ -288,7 +288,6 @@ class Globkuriermodule extends Module
         $this->context->smarty->assign([
             'countries' => $countries,
             'carriers' => $carriers,
-            'tokenAPI' => $api->getToken(),
             'gkApiBaseUrl' => $api->getBaseApiUrl(),
             'gkApiBaseUrlProd' => Globkuriermodule\Common\GlobkurierApi::API_BASE_PROD,
             'gkApiBaseUrlTest' => Globkuriermodule\Common\GlobkurierApi::API_BASE_TEST,
@@ -652,6 +651,9 @@ class Globkuriermodule extends Module
                                 'id' => $p['id'],
                                 'name' => $p['name'],
                                 'carrierName' => $p['carrierName'],
+                                'carrierLogoLink' => isset($p['carrierLogoLink']) ? (string) $p['carrierLogoLink'] : '',
+                                'netPrice' => isset($p['netPrice']) ? $p['netPrice'] : null,
+                                'currency' => isset($p['currency']) ? (string) $p['currency'] : '',
                                 'price' => isset($p['netPrice'])
                                     ? $p['netPrice'] . (isset($p['currency']) ? ' ' . $p['currency'] : '')
                                     : '',
@@ -709,6 +711,7 @@ class Globkuriermodule extends Module
                             'id' => $a['id'],
                             'name' => isset($a['addonName']) ? $a['addonName'] : (isset($a['name']) ? $a['name'] : ''),
                             'price' => isset($a['price']) ? $a['price'] : null,
+                            'currency' => isset($a['currency']) ? (string) $a['currency'] : '',
                             'category' => isset($a['category']) ? $a['category'] : null,
                             'isRequired' => !empty($a['isRequired']),
                             'disabled' => !empty($a['disabled']),
@@ -725,26 +728,24 @@ class Globkuriermodule extends Module
                         echo json_encode(['success' => false, 'contents' => [], 'allowOtherContent' => true]);
                         break;
                     }
-                    $token = $api->getToken();
-                    // Not an SSRF vector: the request's host/scheme (getBaseApiUrl()) comes
-                    // from stored module config, never from user input - sender_country/
-                    // recipient_country only ever become query STRING values on that fixed
-                    // host. Still whitelisted to a strict 2-letter code (default 'PL' for
-                    // anything else) rather than just stripping non-letters.
-                    $rawSenderIso = strtoupper((string) Tools::getValue('sender_country', 'PL'));
-                    $senderIso = preg_match('/^[A-Z]{2}$/', $rawSenderIso) ? $rawSenderIso : 'PL';
-                    $rawReceiverIso = strtoupper((string) Tools::getValue('recipient_country', 'PL'));
-                    $receiverIso = preg_match('/^[A-Z]{2}$/', $rawReceiverIso) ? $rawReceiverIso : 'PL';
-                    $params = http_build_query([
-                        'productId' => (int) Tools::getValue('product_id', 0),
-                        'senderCountry' => $senderIso,
-                        'receiverCountry' => $receiverIso,
-                    ]);
-                    $ch = curl_init($api->getBaseApiUrl() . 'order/content?' . $params);
-                    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-                    curl_setopt($ch, CURLOPT_HTTPHEADER, ['x-auth-token: ' . $token, 'accept-language: pl']);
-                    $resp = curl_exec($ch);
-                    curl_close($ch);
+                    // Country codes are taken from GK's own country list - the same one the
+                    // editor's selects and getProducts/getAddons use (a request value only
+                    // selects the entry) - and the request goes through the API client, whose
+                    // host comes from the module config: nothing from the request can change
+                    // where it is sent.
+                    $isoToIdContent = $this->getGkCountriesMap($config);
+                    try {
+                        $response = $api->request('GET', 'order/content', [
+                            'productId' => (int) Tools::getValue('product_id', 0),
+                            'senderCountry' => $this->getTrustedCountryIso(Tools::getValue('sender_country', 'PL'), $isoToIdContent),
+                            'receiverCountry' => $this->getTrustedCountryIso(Tools::getValue('recipient_country', 'PL'), $isoToIdContent),
+                        ]);
+                        $resp = ($response['code'] >= 200 && $response['code'] < 300) ? $response['body'] : '';
+                    } catch (Exception $e) {
+                        // GK unreachable: same fallback as an empty answer - the merchant
+                        // can still type the content in
+                        $resp = '';
+                    }
                     $data = $resp ? json_decode($resp, true) : ['contents' => [], 'allowOtherContent' => true];
                     echo json_encode(
                         ['success' => true] +
@@ -760,6 +761,34 @@ class Globkuriermodule extends Module
         }
 
         exit;
+    }
+
+    /**
+     * ISO code of a country GK supports, taken from GK's country list (never the raw
+     * request value); PL for anything unknown, like getProducts/getAddons. When GK's
+     * list is not available (no cache and /countries failing), the shop's own country
+     * table is used instead, so a route is not silently turned into PL->PL.
+     *
+     * @param mixed $iso country code from the request
+     * @param array $isoToId see getGkCountriesMap()
+     */
+    private function getTrustedCountryIso($iso, array $isoToId): string
+    {
+        $iso = strtoupper((string) $iso);
+        foreach (array_keys($isoToId) as $known) {
+            if ((string) $known === $iso) {
+                return (string) $known;
+            }
+        }
+        if (!$isoToId && preg_match('/^[A-Z]{2}$/', $iso)) {
+            $idCountry = (int) Country::getByIso($iso);
+            $shopIso = $idCountry ? strtoupper((string) Country::getIsoById($idCountry)) : '';
+            if ($shopIso !== '') {
+                return $shopIso;
+            }
+        }
+
+        return 'PL';
     }
 
     /**

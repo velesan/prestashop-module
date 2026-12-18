@@ -26,50 +26,46 @@
 (function() {
 	'use strict';
 
+	function escapeHtml(value) {
+		return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, function(ch) {
+			return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+		});
+	}
+
 	function buildServiceCard(product) {
-		const logo = product.carrierLogoLink ? '<img src="' + product.carrierLogoLink + '" alt="' + (product.carrierName || '') + '" />' : '';
+		// Data from GK is escaped; the logo only from an http(s) URL
+		const logoUrl = /^https?:\/\//i.test(product.carrierLogoLink || '') ? product.carrierLogoLink : '';
+		const logo = logoUrl ? '<img src="' + escapeHtml(logoUrl) + '" alt="' + escapeHtml(product.carrierName) + '" />' : '';
 		// Only a 3-letter code goes into the HTML
 		const currency = /^[A-Z]{3}$/.test(product.currency || '') ? product.currency : '';
 		const price = (product.netPrice != null) ? (product.netPrice + (currency ? ' ' + currency : '') + ' netto') : '';
 		return (
 			'<div class="col-lg-4 glob-product-block">' +
 				logo + '<br/>' +
-				'<strong>' + (product.carrierName || '') + '</strong><br/>' +
-				'<span>' + (product.name || '') + '</span><br/><br/>' +
-				'<strong>' + price + '</strong><br/><br/>' +
+				'<strong>' + escapeHtml(product.carrierName) + '</strong><br/>' +
+				'<span>' + escapeHtml(product.name) + '</span><br/><br/>' +
+				'<strong>' + escapeHtml(price) + '</strong><br/><br/>' +
 				'<button class="btn btn-sm btn-success pick-service" ' +
-				'	data-id="' + product.id + '" ' +
-				'	data-name="' + (product.carrierName || '') + '">Wybierz</button>' +
+				'	data-id="' + escapeHtml(product.id) + '" ' +
+				'	data-name="' + escapeHtml(product.carrierName) + '">Wybierz</button>' +
 			'</div>'
 		);
 	}
 
 	function fetchServices() {
-		const params = {
+		// Through the module (server side): the GlobKurier token never reaches the page.
+		// The products are quoted there in the account's billing currency.
+		// Native promise: older jQuery (PS 1.7 back office) has no .catch on $.post
+		return Promise.resolve($.post(gkConfigAjaxUrl + '&ajax_action=getProducts', {
+			sender_country: 'PL',
+			recipient_country: 'PL',
 			length: $('input[name=config_defaultDepth]').val(),
 			width: $('input[name=config_defaultWidth]').val(),
 			height: $('input[name=config_defaultHeight]').val(),
-			weight: $('input[name=config_defaultWeight]').val(),
-			quantity: 1,
-			senderCountryId: 1,
-			receiverCountryId: 1
-		};
-		const headers = {};
-		if (typeof window.tokenAPI !== 'undefined' && window.tokenAPI) {
-			headers['x-auth-token'] = window.tokenAPI;
-		}
-		// Quoted in the account's billing currency (without x-currency GK prices in PLN)
-		if (window.gkAccountCurrency) {
-			headers['x-currency'] = window.gkAccountCurrency;
-		}
-		const url = window.gkApiBaseUrl + 'products?' + new URLSearchParams(params).toString();
-		return fetch(url, { headers: headers })
-			.then(function(r) { return r.json(); })
+			weight: $('input[name=config_defaultWeight]').val()
+		}, null, 'json'))
 			.then(function(data) {
-				let list = [];
-				if (data && Array.isArray(data.standard)) {
-					list = data.standard;
-				}
+				const list = (data && data.success && Array.isArray(data.services)) ? data.services : [];
 				const html = list.map(buildServiceCard).join('');
 				$('#servicesList').html(html || '<div class="col-lg-12 text-center">Brak usług</div>');
 				$('#servicesModal').modal('show');
@@ -343,6 +339,8 @@
 						renderAccountBalance();
 						renderPreview();
 						showMessage(true, lang('changed'));
+						// Lists quoted in the old currency (template editor) are fetched again
+						$(document).trigger('gk:accountCurrencyChanged', [data.accountCurrency]);
 					} else {
 						showMessage(false, (res && res.error) || lang('error'));
 					}
@@ -745,9 +743,14 @@
 				for (let i = 0; i < addons.length; i++) {
 					const a = addons[i];
 					const checked = (a.category && savedCategories.indexOf(a.category) !== -1) ? ' checked' : '';
+					// Net price in the currency GK quoted it in (the account's billing currency)
+					const addonCurrency = /^[A-Z]{3}$/.test(a.currency || '') ? a.currency : '';
+					const addonPrice = (a.price !== null && a.price !== undefined && a.price !== '' && !isNaN(parseFloat(a.price)))
+						? ' <span class="text-muted">(+' + GkTmpl.esc(parseFloat(a.price).toFixed(2) + (addonCurrency ? ' ' + addonCurrency : '')) + ' netto)</span>'
+						: '';
 					html += '<div class="col-xs-12 col-sm-6"><div class="checkbox"><label>' +
 						'<input type="checkbox" class="gk-tmpl-addon" value="' + a.id + '" data-category="' + (a.category || '') + '"' + checked + '> ' +
-						GkTmpl.esc(a.name || 'Dodatek ' + a.id) +
+						GkTmpl.esc(a.name || 'Dodatek ' + a.id) + addonPrice +
 						'</label></div></div>';
 				}
 				html += '</div>';
@@ -848,6 +851,21 @@
 			$(document).on('input change', dimFields, function () {
 				clearTimeout(GkTmpl._productTimer);
 				GkTmpl._productTimer = setTimeout(function () { GkTmpl.fetchProducts(); }, 600);
+			});
+
+			// Billing currency changed on the Payment tab: the service list and addons
+			// were quoted in the old currency, so quote the open template again (the
+			// picked service is kept through #gk-f-product-id)
+			$(document).on('gk:accountCurrencyChanged', function () {
+				clearTimeout(GkTmpl._productTimer);
+				// Not :visible - the Templates tab is hidden while the currency is changed
+				if ($('#gk-tmpl-form-wrap').css('display') !== 'none') {
+					GkTmpl.fetchProducts();
+				} else {
+					$('#gk-f-product-select').html('<option value="">-- podaj wymiary i kraj --</option>');
+					$('#gk-f-addons-wrap').hide();
+					$('#gk-f-addons-list').empty();
+				}
 			});
 
 			$(document).on('change', '#gk-f-product-select', function () {

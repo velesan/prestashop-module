@@ -1520,6 +1520,16 @@ body[class*="controller-adminglobkurier"] h4.modal-title span.closeModal {
     }
 }
 
+/* Per-addon lines under "Additional services net" (renderSummaryAddons()) */
+#mainFormBox .gk-summary-addons {
+    margin: 2px 0 6px 18px;
+    padding: 0;
+    font-size: 12px;
+}
+#mainFormBox .gk-summary-addons li {
+    overflow-wrap: anywhere;
+}
+
 /* Duty calculation in the order summary, laid out as GK's own one (renderCustomsCalculation()) */
 #mainFormBox .gk-customs-included,
 #mainFormBox .gk-customs-taxes {
