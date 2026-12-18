@@ -29,6 +29,7 @@ if (!defined('_PS_VERSION_')) {
 require_once 'common/ServerErrorException.php';
 require_once 'common/globkurier.config.php';
 require_once 'common/globkurier.api.php';
+require_once 'common/AccountCurrency.php';
 require_once 'common/globkurier.logger.php';
 require_once 'common/moduletabs.service.php';
 require_once 'order/order.manager.php';

@@ -552,9 +552,54 @@
                                         <label class="col-lg-4 control-label">{l s='Pre-paid balance' mod='globkuriermodule'}:</label>
                                         <div class="col-lg-7">
                                             <strong id="gkPrepaidBalanceValue">{if $gk_prepaidBalance}{$gk_prepaidBalance|escape:'htmlall':'UTF-8'}{else}—{/if}</strong>
+                                            <div id="gkPrepaidOtherBalances" class="text-muted" style="display:none;"></div>
                                             <p class="help-block">{l s='Top up from your GlobKurier panel.' mod='globkuriermodule'}</p>
                                         </div>
                                     </div>
+                                    {if $gk_currency}
+                                    {* Billing currency of the GK account - read from GK on every visit, never stored
+                                       in the shop: the merchant can change it in the GK panel at any time *}
+                                    <div id="gkCurrencySection"
+                                         data-json="{$gk_currency_json|escape:'html':'UTF-8'}"
+                                         data-lang-confirm="{l s='Change the billing currency to %s? The change applies to the whole Globkurier account (also the panel and other integrations).' mod='globkuriermodule'}"
+                                         data-lang-other="{l s='In other currencies:' mod='globkuriermodule'}"
+                                         data-lang-zero-warning="{l s='Your pre-paid balance in %s is 0 - your funds are in another currency. After the change, shipments will be paid from the balance in %s.' mod='globkuriermodule'}"
+                                         data-lang-changed="{l s='The billing currency has been changed.' mod='globkuriermodule'}"
+                                         data-lang-error="{l s='The currency could not be changed. Please try again.' mod='globkuriermodule'}">
+                                        <h4 class="text-muted" style="margin:24px 0 18px; font-size:13px; text-transform:uppercase; letter-spacing:.05em;">{l s='Billing currency' mod='globkuriermodule'}</h4>
+                                        <div class="form-group">
+                                            <label class="col-lg-4 control-label" for="gkCurrencySelect">{l s='Billing currency' mod='globkuriermodule'}:</label>
+                                            <div class="col-lg-7">
+                                                {* No name attribute: not part of the settings form, changed only with the button below *}
+                                                <select class="form-control" id="gkCurrencySelect" {if $gk_currency.subAccount || !$gk_currency.accountCurrency}disabled="disabled"{/if}>
+                                                    {if !$gk_currency.accountCurrency}<option value="">—</option>{/if}
+                                                    {foreach from=$gk_currency.currencies item=gkCur}
+                                                        <option value="{$gkCur.currency|escape:'htmlall':'UTF-8'}" {if $gkCur.currency == $gk_currency.accountCurrency}selected="selected"{/if}>{$gkCur.currency|escape:'htmlall':'UTF-8'} - {$gkCur.name|escape:'htmlall':'UTF-8'}</option>
+                                                    {/foreach}
+                                                </select>
+                                                {if $gk_currency.subAccount}
+                                                    <p class="help-block">{l s='This is a subaccount: the billing currency is changed by the owner of the main Globkurier account.' mod='globkuriermodule'}</p>
+                                                {elseif !$gk_currency.accountCurrency}
+                                                    <p class="help-block">{l s='We could not read the currency of your Globkurier account. Refresh the page in a moment.' mod='globkuriermodule'}</p>
+                                                {else}
+                                                    <p class="help-block">{l s='Shipments are quoted, ordered and invoiced in this currency. The change applies to the whole Globkurier account (also the panel and other integrations).' mod='globkuriermodule'}</p>
+                                                {/if}
+                                            </div>
+                                        </div>
+                                        <div class="form-group" id="gkCurrencyPreview" style="display:none;">
+                                            <label class="col-lg-4 control-label">{l s='Pre-paid balance in this currency' mod='globkuriermodule'}:</label>
+                                            <div class="col-lg-7">
+                                                <strong id="gkCurrencyPreviewBalance"></strong>
+                                                <div id="gkCurrencyZeroWarning" class="alert alert-warning" style="display:none; margin:8px 0 0;"></div>
+                                                <div style="margin-top:10px;">
+                                                    <button type="button" class="btn btn-primary" id="gkCurrencySaveBtn">{l s='Change billing currency' mod='globkuriermodule'}</button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div id="gkCurrencyMessage" class="alert" style="display:none;"></div>
+                                        <p class="help-block">{l s='Delivery prices in the cart come from the carrier price lists of your shop - the module does not calculate them in the Globkurier account currency.' mod='globkuriermodule'}</p>
+                                    </div>
+                                    {/if}
                                     <div class="form-group">
                                         <label class="col-lg-4 control-label">{l s='SWIFT/BIC code for COD purpose' mod='globkuriermodule'}:</label>
                                         <div class="col-lg-7">
@@ -719,7 +764,6 @@
     // Assigned directly on window (not as local const/let) because configApp.jquery.js
     // reads these as window.* properties, and window.gkApiBaseUrl is reassigned there
     // too (env switch) — a script-scope const/let would not be the same binding.
-    window.tokenAPI       = '{$tokenAPI|escape:'javascript':'UTF-8'}';
     window.gkApiBaseUrl   = '{$gkApiBaseUrl|escape:'javascript':'UTF-8'}';
     try {
         window.gkTemplatesData = JSON.parse(document.getElementById('gk-templates-data').getAttribute('data-json') || '[]');

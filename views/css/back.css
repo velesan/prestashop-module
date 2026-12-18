@@ -1419,6 +1419,12 @@ body[class*="controller-adminglobkurier"] h4.modal-title span.closeModal {
     color: #6c7a89;
     white-space: nowrap;
 }
+#mainFormBox .gk-offer-billed {
+    margin-top: 2px;
+    font-size: 12px;
+    color: #6c7a89;
+    white-space: nowrap;
+}
 #mainFormBox .gk-offer-actions {
     display: flex;
     align-items: center;
@@ -1512,6 +1518,16 @@ body[class*="controller-adminglobkurier"] h4.modal-title span.closeModal {
     #mainFormBox .gk-segmented-btn {
         flex-basis: 30%;
     }
+}
+
+/* Per-addon lines under "Additional services net" (renderSummaryAddons()) */
+#mainFormBox .gk-summary-addons {
+    margin: 2px 0 6px 18px;
+    padding: 0;
+    font-size: 12px;
+}
+#mainFormBox .gk-summary-addons li {
+    overflow-wrap: anywhere;
 }
 
 /* Duty calculation in the order summary, laid out as GK's own one (renderCustomsCalculation()) */

@@ -1,3 +1,9 @@
+## [3.8.0] - unreleased
++ Multi-currency: shipments quoted, ordered and billed in the GlobKurier account currency (EUR, CZK and others), selectable in Settings
++ Additional service prices in the order summary and template editor
++ Security fixes from the PrestaShop validator
++ Minor fixes (label download for a cancelled shipment, clearer error messages)
+
 ## [3.7.0] - 2026-12-16
 + Pickup points for any GlobKurier carrier in any country, Packeta included: a PrestaShop carrier is bound to a GlobKurier carrier and service code on the config page, replacing the fixed list of 6 carriers (existing settings migrated)
 + Checkout lists the 5 pickup points nearest to the delivery address, with distance; search by town, street or point code; the map shows the points found
